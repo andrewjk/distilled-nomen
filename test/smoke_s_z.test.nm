@@ -8,6 +8,7 @@ import Distilled::Sentry
 import Distilled::SpacetimeDB
 import Distilled::Squarespace
 import Distilled::Stackit::Alb
+import Distilled::StarburstGalaxy::Catalog
 import Distilled::Surrealdb
 import Distilled::Temporal
 import Distilled::TriggerDev
@@ -120,6 +121,21 @@ pub func test_smoke_stackit = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://smoke.test/v2/regions/l1/plans", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
+}
+
+pub func test_smoke_starburstgalaxy = (ref Tester t) {
+	var c = StarburstGalaxyCatalog()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("access_token", "test_access_token")
+	c.set("domain", "https://smoke.test")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_catalogs(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/public/api/v1/catalog", first_line(req))
 }
 
 pub func test_smoke_surrealdb = (ref Tester t) {
