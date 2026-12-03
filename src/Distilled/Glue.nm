@@ -1,4 +1,5 @@
 import System
+import System::Crypto
 
 // Provider glue: what a Distilled package hand-writes beyond its spec (credentials.ts,
 // protocol.ts), ported from distilled-lua's providers/glue/*.lua. A provider spec names
@@ -214,6 +215,12 @@ pub func glue_option = (ref Client c, view string name, view string value, out s
 /** Configuration errors the provider's settings hook raises, checked before a call. **/
 pub func glue_check = (ref Client c, ref Operation op, out ApiError?) {
 	const glue = c.config.glue.copy()
+	if glue == "cloudflare" {
+		const e = cloudflare_credentials(ref c)
+		if e.tag.length > 0 {
+			return e.deep_copy()
+		}
+	}
 	if glue == "questrade" {
 		const e = questrade_redeem(ref c)
 		if e.tag.length > 0 {
@@ -263,6 +270,18 @@ pub func glue_check = (ref Client c, ref Operation op, out ApiError?) {
 /** The base URL for `op`; `base` is the base URL option's value (maybe ""). **/
 pub func glue_base_url = (ref Client c, ref Operation op, view string base, out string ! CallError) {
 	const glue = c.config.glue.copy()
+	if glue == "tencentcloud" {
+		// https://<service>.<root_domain>, or the endpoint option ({service} in it filled).
+		const endpoint = c.get("endpoint") ?? "".copy()
+		if endpoint.length > 0 {
+			return trim_slashes(replace_all(endpoint, "{service}", op.rpc_service))
+		}
+		var domain = c.get("root_domain") ?? "".copy()
+		if domain.length == 0 {
+			domain = "tencentcloudapi.com".copy()
+		}
+		return "https://" + op.rpc_service + "." + domain
+	}
 	const uri = op.uri.copy()
 	if glue == "inngest" {
 		var b = base.to_string()
@@ -439,6 +458,18 @@ pub func glue_envelope = (ref Client c, ref FailureInfo info) {
 	}
 	if glue == "scaleway" {
 		scaleway_envelope(ref info)
+		return
+	}
+	if glue == "cloudflare" {
+		cloudflare_envelope(ref info)
+		return
+	}
+	if glue == "tencentcloud" {
+		const e = info.body.field("Response").field("Error")
+		if e.is_object() {
+			info.code = e.text_of("Code")
+			info.message = e.text_of("Message")
+		}
 		return
 	}
 	if glue == "celld" {
@@ -649,6 +680,20 @@ pub func glue_classify = (ref Client c, ref FailureInfo info, out ApiError?) {
 		}
 		return null
 	}
+	if glue == "tencentcloud" {
+		const e = tencent_classify(ref info)
+		if e.tag.length == 0 {
+			return null
+		}
+		return e.deep_copy()
+	}
+	if glue == "cloudflare" {
+		const e = cloudflare_classify(ref info)
+		if e.tag.length == 0 {
+			return null
+		}
+		return e.deep_copy()
+	}
 	if glue == "scaleway" {
 		const e = scaleway_classify(ref info)
 		if e.tag.length == 0 {
@@ -835,6 +880,20 @@ pub func glue_unknown = (ref Client c, ref FailureInfo info, ref ApiError e) {
  **/
 pub func glue_success = (ref Client c, ref Value body, int status, out ApiError?) {
 	const glue = c.config.glue.copy()
+	if glue == "tencentcloud" {
+		// HTTP 200 even for failures: Response.Error fails the call.
+		if body.field("Response").field("Error").is_object() {
+			return make_error(READ_AS_FAILURE, 0, "")
+		}
+		return null
+	}
+	if glue == "cloudflare" {
+		// `success: false` is a failure under any status.
+		if body.is_object() && body.kind_of("success") == JsonKind.bool && !body.field("success").as_bool() {
+			return make_error(READ_AS_FAILURE, 0, "")
+		}
+		return null
+	}
 	if glue == "zerossl" {
 		if body.is_object() && body.has("success") {
 			const ok = body.field("success")
@@ -898,6 +957,21 @@ func technitium_success = (ref Value body, int status, out ApiError) {
 // own fields, which crashes on aarch64 (FOLLOWUP.md).
 pub func glue_transform = (ref Client c, ref Operation op, Value body, out Value) {
 	const glue = c.config.glue.copy()
+	if glue == "tencentcloud" && body.is_object() && body.field("Response").is_object() {
+		return body.field("Response")
+	}
+	if glue == "cloudflare" && body.is_object() && body.has("result") {
+		// The payload is `result`; a paginated call keeps `result_info` beside it.
+		if op.pagination.enabled {
+			var page = Value.object()
+			page.set("result", body.field("result"))
+			if body.has("result_info") {
+				page.set("result_info", body.field("result_info"))
+			}
+			return page
+		}
+		return body.field("result")
+	}
 	if glue == "scaleway" {
 		var stripped = body.deep_copy()
 		stripped.strip_nulls()
@@ -1049,5 +1123,253 @@ func questrade_redeem = (ref Client c, out ApiError) {
 	state.set("api_server", Value.str(questrade_server(body.text_of("api_server"))))
 	state.set("refresh_at_ms", Value.int(now + reuse * 1000))
 	c.glue_state = mv state
+	return ApiError()
+}
+
+// Cloudflare's credentials: api_token, or api_key with email.
+func cloudflare_credentials = (ref Client c, out ApiError) {
+	const token = c.get("api_token") ?? "".copy()
+	const key = c.get("api_key") ?? "".copy()
+	const email = c.get("email") ?? "".copy()
+	if token.length > 0 || (key.length > 0 && email.length > 0) {
+		return ApiError()
+	}
+	if key.length > 0 {
+		return config_error("email", "Cloudflare: email (CLOUDFLARE_EMAIL) is required with api_key")
+	}
+	if email.length > 0 {
+		return config_error("api_key", "Cloudflare: api_key (CLOUDFLARE_API_KEY) is required with email")
+	}
+	return config_error("api_token", "Either CLOUDFLARE_API_TOKEN or CLOUDFLARE_API_KEY+CLOUDFLARE_EMAIL environment variables are required (or pass api_token, or api_key and email)")
+}
+
+// The v4 envelope's first error: its code ("0" when it has none) and message.
+func cloudflare_envelope = (ref FailureInfo info) {
+	const b = info.body.deep_copy()
+	var errs = Value.array()
+	if b.field("errors").is_array() {
+		errs = b.field("errors")
+	}
+	if errs.length() == 0 && b.field("error").is_object() {
+		errs.push(b.field("error"))
+	}
+	if errs.length() == 0 {
+		if b.kind_of("message") == JsonKind.string && b.text_of("message").length > 0 {
+			info.message = b.text_of("message")
+		}
+		return
+	}
+	const first = errs.at(0)
+	info.code = "0".copy()
+	if first.kind_of("code") == JsonKind.number {
+		info.code = first.text_of("code")
+	}
+	if first.kind_of("message") == JsonKind.string {
+		info.message = first.text_of("message")
+		return
+	}
+	if b.kind_of("message") == JsonKind.string && b.text_of("message").length > 0 {
+		info.message = b.text_of("message")
+		return
+	}
+	var text = errs.encode()
+	if text.length > 1000 {
+		text = text.substring(0, 1000)
+	}
+	info.message = text.copy()
+}
+
+// Cloudflare's global codes, throttling and 5xx classes (an empty tag: the status map).
+// Transient authentication blips are retryable on every path.
+func cloudflare_classify = (ref FailureInfo info, out ApiError) {
+	const message = info.message.to_lowercase()
+	const code = info.code.copy()
+	const blip = message.contains("authentication error") || message.contains("unable to authenticate request")
+		|| (code == "10001" && message.contains("internal error"))
+	var e = ApiError()
+	if code == "971" {
+		e = builtin_error("TooManyRequests", THROTTLING_ERROR, true, true)
+		e.retry_after_ms = info.retry_after_ms
+	}
+	if code == "6003" || code == "9103" || code == "9106" || code == "9109" || code == "10000" {
+		e = builtin_error("Unauthorized", AUTH_ERROR, false, false)
+	}
+	if code == "10001" {
+		e = builtin_error("Forbidden", AUTH_ERROR, false, false)
+		if message.contains("internal error") || message.contains("unable to authenticate request") {
+			e.retryable = true
+		}
+	}
+	if code == "7003" {
+		e = builtin_error("InvalidRoute", BAD_REQUEST_ERROR, false, false)
+	}
+	if code == "1000" && message.contains("timeout") {
+		e = builtin_error("GatewayTimeout", TIMEOUT_ERROR | SERVER_ERROR, true, false)
+	}
+	if code == "1000" && e.tag.length == 0 && (message.contains("internal error") || message.contains("internal server error")) {
+		e = builtin_error("InternalServerError", SERVER_ERROR, true, false)
+	}
+	const rate = message.contains("rate limit") || message.contains("ratelimit")
+		|| message.contains("throttled your request") || message.contains("throttling your request")
+	if e.tag.length == 0 && (info.status == 429 || rate) {
+		e = builtin_error("TooManyRequests", THROTTLING_ERROR, true, true)
+		e.retry_after_ms = info.retry_after_ms
+	}
+	if e.tag.length == 0 && info.status >= 500 && status_error(info.status).tag.length == 0 {
+		e = builtin_error("InternalServerError", SERVER_ERROR, true, false)
+	}
+	if blip && e.tag.length > 0 {
+		e.retryable = true
+	}
+	return e
+}
+
+// ---------------------------------------------------------------------------------------
+// Request signing (Tencent Cloud's TC3-HMAC-SHA256). An empty tag: signed (or nothing to do).
+// ---------------------------------------------------------------------------------------
+
+/** Sign `req` for providers that sign requests. **/
+pub func glue_sign = (ref Client c, ref Operation op, ref HttpRequest req, out ApiError) {
+	if c.config.glue == "tencentcloud" {
+		return tencent_sign(ref c, ref op, ref req)
+	}
+	return ApiError()
+}
+
+// Lowercase hex of the bytes of `s`.
+pub func hex_of = (view string s, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < s.length; i += 1 {
+		const b = s.char_code_at_or(i, 0) & 255
+		sb.append(glue_hex_digit(b / 16))
+		sb.append(glue_hex_digit(b % 16))
+	}
+	return sb.to_string()
+}
+
+func glue_hex_digit = (int d, out char) {
+	if d < 10 {
+		return (48 + d) as char
+	}
+	return (87 + d) as char
+}
+
+// `YYYY-MM-DD` (UTC) of Unix time `seconds` (Howard Hinnant's civil_from_days).
+pub func utc_date = (int seconds, out string) {
+	const z = seconds / 86400 + 719468
+	const era = z / 146097
+	const doe = z - era * 146097
+	const yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+	const doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+	const mp = (5 * doy + 2) / 153
+	const d = doy - (153 * mp + 2) / 5 + 1
+	var m = mp + 3
+	if mp >= 10 {
+		m = mp - 9
+	}
+	var y = yoe + era * 400
+	if m <= 2 {
+		y += 1
+	}
+	return "\{y}-" + two_digits(m) + "-" + two_digits(d)
+}
+
+func two_digits = (int n, out string) {
+	if n < 10 {
+		return "0\{n}"
+	}
+	return "\{n}"
+}
+
+func tencent_sign = (ref Client c, ref Operation op, ref HttpRequest req, out ApiError) {
+	const id = c.get("secret_id") ?? "".copy()
+	const key = c.get("secret_key") ?? "".copy()
+	if id.length == 0 || key.length == 0 {
+		return config_error("secret_id", "TencentCloud: secret_id and secret_key (TENCENTCLOUD_SECRET_ID, TENCENTCLOUD_SECRET_KEY) are required")
+	}
+	var now = c.glue_state.get_int("clock_s") ?? 0
+	if now <= 0 {
+		now = Time.now_unix() as int
+	}
+	const date = utc_date(now)
+	const parts = parse_url(req.url)
+	var host = parts.host.copy()
+	if (parts.secure && parts.port != 443) || (!parts.secure && parts.port != 80) {
+		host = host + ":\{parts.port}"
+	}
+	const content_type = "application/json; charset=utf-8"
+	if req.body.length == 0 {
+		req.body = "{}".copy()
+	}
+	req.method = "POST".copy()
+	req.headers.put("Content-Type", content_type)
+	req.headers.put("X-TC-Action", op.rpc_action)
+	req.headers.put("X-TC-Version", op.rpc_version)
+	req.headers.put("X-TC-Timestamp", "\{now}")
+	const given_region = req.headers.get("X-TC-Region") ?? "".copy()
+	const region = c.get("region") ?? "".copy()
+	if given_region.length == 0 && region.length > 0 {
+		req.headers.put("X-TC-Region", region)
+	}
+	const token = c.get("session_token") ?? "".copy()
+	if token.length > 0 {
+		req.headers.put("X-TC-Token", token)
+	}
+	const signed = "content-type;host;x-tc-action"
+	const canonical = "POST\n/\n\ncontent-type:" + content_type + "\nhost:" + host + "\nx-tc-action:"
+		+ op.rpc_action.to_lowercase() + "\n\n" + signed + "\n" + hex_of(Sha256.hash(req.body))
+	const scope = date + "/" + op.rpc_service + "/tc3_request"
+	const to_sign = "TC3-HMAC-SHA256\n\{now}\n" + scope + "\n" + hex_of(Sha256.hash(canonical))
+	const k_date = HmacSha256.sign("TC3" + key, date)
+	const k_service = HmacSha256.sign(k_date, op.rpc_service)
+	const k_signing = HmacSha256.sign(k_service, "tc3_request")
+	const signature = hex_of(HmacSha256.sign(k_signing, to_sign))
+	req.headers.put("Authorization", "TC3-HMAC-SHA256 Credential=" + id + "/" + scope + ", SignedHeaders=" + signed + ", Signature=" + signature)
+	return ApiError()
+}
+
+// Tencent Cloud's common error codes, by the code's root (`InvalidParameter.Foo`).
+func tencent_classify = (ref FailureInfo info, out ApiError) {
+	var root = info.code.copy()
+	const dot = root.index_of(".")
+	if dot >= 0 {
+		root = root.substring(0, dot)
+	}
+	if root.length == 0 {
+		return ApiError()
+	}
+	if root == "ServiceUnavailable" {
+		return builtin_error("ServiceUnavailable", SERVER_ERROR | RETRYABLE_ERROR, true, false)
+	}
+	if root == "InternalError" {
+		return builtin_error(root, SERVER_ERROR, true, false)
+	}
+	if root == "RequestLimitExceeded" {
+		return builtin_error(root, THROTTLING_ERROR, true, true)
+	}
+	if root == "AuthFailure" || root == "IpInBlacklist" || root == "IpNotInWhitelist" || root == "UnauthorizedOperation" {
+		return builtin_error(root, AUTH_ERROR, false, false)
+	}
+	if root == "LimitExceeded" || root == "ResourceInsufficient" {
+		return builtin_error(root, QUOTA_ERROR, false, false)
+	}
+	if root == "ResourceInUse" || root == "ResourceUnavailable" {
+		return builtin_error(root, CONFLICT_ERROR, false, false)
+	}
+	if root == "ResourceNotFound" {
+		return builtin_error(root, NOT_FOUND_ERROR, false, false)
+	}
+	if root == "DryRunOperation" || root == "FailedOperation" {
+		return builtin_error(root, 0, false, false)
+	}
+	const bad = root == "ActionOffline" || root == "InvalidAction" || root == "InvalidParameter"
+		|| root == "InvalidParameterValue" || root == "InvalidRequest" || root == "MissingParameter"
+		|| root == "NoSuchProduct" || root == "NoSuchVersion" || root == "RequestSizeLimitExceeded"
+		|| root == "ResponseSizeLimitExceeded" || root == "UnknownParameter"
+		|| root == "UnsupportedOperation" || root == "UnsupportedProtocol" || root == "UnsupportedRegion"
+	if bad {
+		return builtin_error(root, BAD_REQUEST_ERROR, false, false)
+	}
 	return ApiError()
 }

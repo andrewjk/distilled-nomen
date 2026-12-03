@@ -471,6 +471,24 @@ func emit_oauth = (Value o, ref StringBuilder c) {
 	}
 }
 
+// `resultInfo.totalPages` -> `result_info.total_pages`.
+func snake_path = (view string path, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < path.length; i += 1 {
+		const c = path.char_code_at_or(i, 0)
+		if c >= 65 && c <= 90 {
+			if i > 0 {
+				sb.append_string_view("_")
+			}
+			sb.append((c + 32) as char)
+		} else {
+			sb.append(c as char)
+		}
+	}
+	return sb.to_string()
+}
+
 // Auth prefix, base-URL rules, require_one_of and response transforms.
 func emit_provider_extras = (Value provider, ref StringBuilder c) {
 	const auth = provider.field("auth")
@@ -490,6 +508,27 @@ func emit_provider_extras = (Value provider, ref StringBuilder c) {
 		c.append_string_view("\tc.config.base_origin_bare_host = true\n")
 	}
 	emit_oauth(provider.field("oauth"), ref c)
+	if provider.field("rpc").text_of("protocol") == "distilled.protocol.tencentcloud" {
+		c.append_string_view("\tc.config.glue = \"tencentcloud\"\n")
+		c.append_string_view("\tc.config.option(\"secret_id\", \"\", \"TENCENTCLOUD_SECRET_ID\", false, false)\n")
+		c.append_string_view("\tc.config.option(\"secret_key\", \"\", \"TENCENTCLOUD_SECRET_KEY\", false, true)\n")
+		c.append_string_view("\tc.config.option(\"session_token\", \"\", \"TENCENTCLOUD_SESSION_TOKEN\", false, true)\n")
+		c.append_string_view("\tc.config.option(\"region\", \"\", \"TENCENTCLOUD_REGION\", false, false)\n")
+		c.append_string_view("\tc.config.option(\"root_domain\", \"tencentcloudapi.com\", \"\", false, false)\n")
+		c.append_string_view("\tc.config.option(\"endpoint\", \"\", \"\", false, false)\n")
+		c.append_string_view("\tc.config.code_pointers.push(\"/Response/Error/Code\")\n")
+		c.append_string_view("\tc.config.message_pointers.push(\"/Response/Error/Message\")\n")
+	}
+	if provider.text_of("protocol") == "distilled.protocol.cloudflare" {
+		// Cloudflare's v4 envelope and credentials: the hooks in Distilled/Glue.nm.
+		c.append_string_view("\tc.config.glue = \"cloudflare\"\n")
+		c.append_string_view("\tc.config.option(\"api_token\", \"\", \"CLOUDFLARE_API_TOKEN\", false, true)\n")
+		c.append_string_view("\tc.config.option(\"api_key\", \"\", \"CLOUDFLARE_API_KEY\", false, true)\n")
+		c.append_string_view("\tc.config.option(\"email\", \"\", \"CLOUDFLARE_EMAIL\", false, false)\n")
+		c.append_string_view("\tc.config.headers.add(\"Authorization\", \"Bearer {api_token}\")\n")
+		c.append_string_view("\tc.config.headers.add(\"X-Auth-Key\", \"{api_key}\")\n")
+		c.append_string_view("\tc.config.headers.add(\"X-Auth-Email\", \"{email}\")\n")
+	}
 	if provider.text_of("query_style") == "brackets" {
 		c.append_string_view("\tc.config.query_brackets = true\n")
 	}
@@ -610,7 +649,8 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 			service_id = shapes.key_at(i)
 		}
 	}
-	if service_id.length == 0 {
+	const rpc = provider.field("rpc")
+	if service_id.length == 0 && !rpc.is_object() {
 		res.message = "no service shape"
 		return res
 	}
@@ -632,6 +672,16 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 		var j = 0
 		while j < r_ops.length(); j += 1 {
 			op_ids.push(r_ops.at(j).text_of("target"))
+		}
+	}
+	// RPC models (Tencent Cloud) have no service shape: every operation shape is one.
+	if service_id.length == 0 {
+		i = 0
+		while i < shapes.length(); i += 1 {
+			ref sh = shapes.items.at_or_panic(i)
+			if sh.text_of("type") == "operation" {
+				op_ids.push(shapes.key_at(i))
+			}
 		}
 	}
 	var keyed = List<string>()
@@ -660,7 +710,13 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 		const op_id = entry.substring(space + 1, entry.length)
 		const op = shapes.field(op_id)
 		const traits = op.field("traits")
-		const http = traits.field("smithy.api#http")
+		var http = traits.field("smithy.api#http")
+		const rpc_action = traits.field(rpc.text_of("trait"))
+		if !http.is_object() && rpc.is_object() && rpc_action.is_object() {
+			http = Value.object()
+			http.set("method", Value.str("POST"))
+			http.set("uri", Value.str("/"))
+		}
 		if !http.is_object() {
 			res.skipped += 1
 			continue
@@ -682,6 +738,11 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 		var f = StringBuilder()
 		f.append_string_view("func \{fname} = (out Operation) {\n")
 		f.append_string_view("\tvar op = Operation(\{nomen_quote(op_name)}, \{nomen_quote(http.text_of("method"))}, \{nomen_quote(http.text_of("uri"))})\n")
+		if rpc_action.is_object() {
+			f.append_string_view("\top.rpc_service = \{nomen_quote(rpc_action.text_of("service"))}\n")
+			f.append_string_view("\top.rpc_version = \{nomen_quote(rpc_action.text_of("version"))}\n")
+			f.append_string_view("\top.rpc_action = \{nomen_quote(rpc_action.text_of("action"))}\n")
+		}
 		// Distilled's extensions to the http trait.
 		if http.kind_of("server") == JsonKind.string {
 			f.append_string_view("\top.server = \{nomen_quote(http.text_of("server"))}\n")
@@ -732,6 +793,10 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 					bind = "Bind.query_params".copy()
 				}
 			}
+			if mt.kind_of("com.cloudflare.protocols#deepQuery") == JsonKind.string {
+				bind = "Bind.query".copy()
+				wire = mt.text_of("com.cloudflare.protocols#deepQuery")
+			}
 			const required = mt.has("smithy.api#required")
 			const sensitive = is_sensitive(ref shape_index, member)
 			f.append_string_view("\top.member(\{nomen_quote(name)}, \{nomen_quote(wire)}, \{bind}, \{required}, \{sensitive})\n")
@@ -771,7 +836,9 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 		// Pagination: the operation's trait over the service's defaults.
 		const pg = traits.field("smithy.api#paginated")
 		var paginated = false
-		if pg.is_object() {
+		const cloudflare = provider.text_of("protocol") == "distilled.protocol.cloudflare"
+		const mode = pg.text_of("mode")
+		if pg.is_object() && mode != "single" {
 			var input_token = pg.text_of("inputToken")
 			var output_token = pg.text_of("outputToken")
 			var items = pg.text_of("items")
@@ -793,7 +860,15 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 			}
 			if input_token.length > 0 && output_token.length > 0 {
 				paginated = true
+				if cloudflare {
+					// The model's paths are camelCase over a snake_case envelope.
+					output_token = snake_path(output_token)
+					page_size = snake_path(page_size)
+				}
 				f.append_string_view("\top.paginate(\{nomen_quote(input_token)}, \{nomen_quote(output_token)}, \{nomen_quote(items)}, \{nomen_quote(page_size)})\n")
+				if mode == "page" {
+					f.append_string_view("\top.pagination.page_mode = true\n")
+				}
 			}
 		}
 
@@ -809,7 +884,10 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 			const throttling = et.field("smithy.api#retryable").get_bool("throttling") ?? false
 			const v = "\{e}"
 			f.append_string_view("\tvar e_\{v} = error_def(\{nomen_quote(tag)}, \{error_categories(et)}, \{retryable}, \{throttling})\n")
-			const matchers = et.field("com.distilled.openapi#errorMatchers")
+			var matchers = et.field("com.distilled.openapi#errorMatchers")
+			if matchers.length() == 0 {
+				matchers = et.field("com.cloudflare.protocols#errorMatchers")
+			}
 			if matchers.length() > 0 {
 				var k = 0
 				while k < matchers.length(); k += 1 {

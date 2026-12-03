@@ -290,3 +290,131 @@ pub func test_questrade = (ref Tester t) {
 	const again = call_text(ref c, Operation("Time", "GET", "/v1/time"), ref input)
 	t.expect(again == "{\"time\":\"later\"}", again)
 }
+
+func cloudflared = (out Client) {
+	var c = glued_base("cloudflare", "https://api.cloudflare.com/client/v4")
+	c.config.option("api_token", "", "", false, true)
+	c.config.option("api_key", "", "", false, true)
+	c.config.option("email", "", "", false, false)
+	c.config.headers.add("Authorization", "Bearer {api_token}")
+	c.config.headers.add("X-Auth-Key", "{api_key}")
+	c.config.headers.add("X-Auth-Email", "{email}")
+	c.config.unknown_tag = "UnknownCloudflareError"
+	return c
+}
+
+func zone_op = (out Operation) {
+	var op = Operation("GetZone", "GET", "/zones/{zone_id}")
+	op.member("zone_id", "zone_id", Bind.label, true, false)
+	var e = error_def("InvalidZoneIdentifier", 0, false, false)
+	var m = Matcher()
+	m.code = "9109"
+	m.message = "Invalid zone identifier"
+	e.matchers.push(mv m)
+	op.error_def(mv e)
+	return op
+}
+
+pub func test_cloudflare = (ref Tester t) {
+	var c = cloudflared()
+	var input = Value.object()
+	input.set("zone_id", Value.str("z1"))
+	const missing = call_text(ref c, zone_op(), ref input)
+	t.expect(missing.starts_with("ConfigError"), missing)
+	c.set("api_key", "k")
+	const half = call_text(ref c, zone_op(), ref input)
+	t.expect(half.contains("email"), half)
+	c.set("email", "a@b.c")
+	c.script.reply(200, "{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"z1\",\"name\":\"example.com\"}}")
+	c.script.reply(400, "{\"success\":false,\"errors\":[{\"code\":9109,\"message\":\"Invalid zone identifier\"}],\"result\":null}")
+	c.script.reply(200, "{\"success\":false,\"errors\":[{\"code\":10000,\"message\":\"Authentication error\"}]}")
+	c.script.reply(403, "{\"success\":false,\"errors\":[{\"code\":7003,\"message\":\"Could not route to /zones/x, perhaps your object identifier is invalid?\"}]}")
+	c.script.reply(503, "<html>down</html>")
+	const ok = call_text(ref c, zone_op(), ref input)
+	t.expect(ok == "{\"id\":\"z1\",\"name\":\"example.com\"}", ok)
+	const req = last_request()
+	t.expect(req.contains("x-auth-key: k\n") && req.contains("x-auth-email: a@b.c\n"), req)
+	const typed = call_text(ref c, zone_op(), ref input)
+	t.expect(typed == "InvalidZoneIdentifier 400: Invalid zone identifier", typed)
+	const auth = call_text(ref c, zone_op(), ref input)
+	t.expect(auth == "Unauthorized 200: Authentication error", auth)
+	const route = call_text(ref c, zone_op(), ref input)
+	t.expect(route.starts_with("InvalidRoute 403"), route)
+	const down = call_text(ref c, zone_op(), ref input)
+	t.expect(down.starts_with("ServiceUnavailable 503") || down.starts_with("InternalServerError 503"), down)
+}
+
+pub func test_cloudflare_pages = (ref Tester t) {
+	var c = cloudflared()
+	c.set("api_token", "t1")
+	c.script.reply(200, "{\"success\":true,\"result\":[{\"id\":\"a\"},{\"id\":\"b\"}],\"result_info\":{\"page\":1,\"per_page\":2,\"total_pages\":2}}")
+	c.script.reply(200, "{\"success\":true,\"result\":[{\"id\":\"c\"}],\"result_info\":{\"page\":2,\"per_page\":2,\"total_pages\":2}}")
+	var op = Operation("ListZones", "GET", "/zones")
+	op.member("page", "page", Bind.query, false, false)
+	op.member("account", "account", Bind.query, false, false)
+	op.paginate("page", "result_info.page", "result", "per_page")
+	op.pagination.page_mode = true
+	var input = Value.object()
+	var account = Value.object()
+	account.set("id", Value.str("acc"))
+	input.set("account", mv account)
+	var pages = pages_for(mv op, ref input)
+	const got = match c.collect(ref pages, 0) {
+		case .ok(v) -> v.encode()
+		case .fail(e) -> "failed"
+	}
+	t.expect(got == "[{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"c\"}]", got)
+	t.expect(first_line(last_request()) == "GET https://api.cloudflare.com/client/v4/zones?page=2&account.id=acc", first_line(last_request()))
+	t.expect(last_request().contains("authorization: Bearer t1\n"), "bearer")
+}
+
+func tencent_client = (out Client) {
+	var c = glued_base("tencentcloud", "")
+	c.config.option("secret_id", "", "", false, false)
+	c.config.option("secret_key", "", "", false, true)
+	c.config.option("session_token", "", "", false, true)
+	c.config.option("region", "", "", false, false)
+	c.config.option("root_domain", "tencentcloudapi.com", "", false, false)
+	c.config.option("endpoint", "", "", false, false)
+	c.config.unknown_tag = "UnknownTencentCloudError"
+	c.glue_state.set("clock_s", Value.int(1551113065))
+	return c
+}
+
+func describe_op = (out Operation) {
+	var op = Operation("DescribeInstances", "POST", "/")
+	op.rpc_service = "cvm".copy()
+	op.rpc_version = "2017-03-12".copy()
+	op.rpc_action = "DescribeInstances".copy()
+	op.member("Limit", "Limit", Bind.body, false, false)
+	op.member("region", "X-TC-Region", Bind.header, false, false)
+	op.has_body = true
+	return op
+}
+
+pub func test_tencent = (ref Tester t) {
+	t.expect(utc_date(1551113065) == "2019-02-25", utc_date(1551113065))
+	t.expect(utc_date(951782400) == "2000-02-29", utc_date(951782400))
+	var c = tencent_client()
+	var input = Value.object()
+	input.set("Limit", Value.int(1))
+	const missing = call_text(ref c, describe_op(), ref input)
+	t.expect(missing.starts_with("ConfigError"), missing)
+	c.set("secret_id", "AKIDtest")
+	c.set("secret_key", "secretkey")
+	c.set("region", "ap-guangzhou")
+	c.script.reply(200, "{\"Response\":{\"TotalCount\":0,\"InstanceSet\":[],\"RequestId\":\"r1\"}}")
+	c.script.reply(200, "{\"Response\":{\"Error\":{\"Code\":\"AuthFailure.SignatureFailure\",\"Message\":\"bad signature\"},\"RequestId\":\"r2\"}}")
+	c.script.reply(200, "{\"Response\":{\"Error\":{\"Code\":\"Weird.Thing\",\"Message\":\"odd\"},\"RequestId\":\"r3\"}}")
+	const ok = call_text(ref c, describe_op(), ref input)
+	t.expect(ok == "{\"TotalCount\":0,\"InstanceSet\":[],\"RequestId\":\"r1\"}", ok)
+	const req = last_request()
+	t.expect(first_line(req) == "POST https://cvm.tencentcloudapi.com/", first_line(req))
+	t.expect(req.contains("x-tc-action: DescribeInstances\n"), req)
+	t.expect(req.contains("x-tc-region: ap-guangzhou\n"), "region")
+	t.expect(req.contains("authorization: TC3-HMAC-SHA256 Credential=AKIDtest/2019-02-25/cvm/tc3_request, SignedHeaders=content-type;host;x-tc-action, Signature=66dab46d45e48c026f71be71b6ae2ebce83612df6ae52644da3b83f24a028b48\n"), req)
+	const auth = call_text(ref c, describe_op(), ref input)
+	t.expect(auth == "AuthFailure 200: bad signature", auth)
+	const odd = call_text(ref c, describe_op(), ref input)
+	t.expect(odd == "UnknownTencentCloudError 200: odd", odd)
+}
