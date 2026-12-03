@@ -4,6 +4,7 @@ import System
 import System::Test
 import Distilled
 import Distilled::Iceberg
+import Distilled::Infisical
 import Distilled::Inngest::Inngest
 import Distilled::Intercom
 import Distilled::Kubernetes::Admissionregistration
@@ -54,6 +55,21 @@ pub func test_smoke_iceberg = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://smoke.test/config", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
+}
+
+pub func test_smoke_infisical = (ref Tester t) {
+	var c = Infisical()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key", "test_api_key")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_instance_status(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://us.infisical.com/api/status", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
 }
 
 pub func test_smoke_inngest = (ref Tester t) {
