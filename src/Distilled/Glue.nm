@@ -645,19 +645,42 @@ func proxmox_envelope = (ref FailureInfo info) {
 }
 
 func sort_names = (ref List<string> names) {
-	var i = 1
+	// A selection sort through helpers, without `break` (FOLLOWUP.md).
+	var i = 0
 	while i < names.length; i += 1 {
-		var j = i
-		while j > 0; j -= 1 {
-			const a = names.at_or_panic(j).copy()
-			const b = names.at_or_panic(j - 1).copy()
-			if !(a < b) {
-				break
+		var best = i
+		var j = i + 1
+		while j < names.length; j += 1 {
+			if name_less(ref names, j, best) {
+				best = j
 			}
-			names.set_or_panic(j, mv b)
-			names.set_or_panic(j - 1, mv a)
+		}
+		if best != i {
+			swap_names(ref names, i, best)
 		}
 	}
+}
+
+// Byte order. Strings have no `<`: it compiled to a pointer comparison (FOLLOWUP.md).
+func name_less = (ref List<string> names, int a, int b, out bool) {
+	const x = names.at_or_panic(a).copy()
+	const y = names.at_or_panic(b).copy()
+	var i = 0
+	while i < x.length && i < y.length; i += 1 {
+		const cx = x.char_code_at_or(i, 0) & 255
+		const cy = y.char_code_at_or(i, 0) & 255
+		if cx != cy {
+			return cx < cy
+		}
+	}
+	return x.length < y.length
+}
+
+func swap_names = (ref List<string> names, int a, int b) {
+	const x = names.at_or_panic(a).copy()
+	const y = names.at_or_panic(b).copy()
+	names.set_or_panic(a, mv y)
+	names.set_or_panic(b, mv x)
 }
 
 /**
@@ -1507,6 +1530,16 @@ func aws_sign = (ref Client c, ref Operation op, ref HttpRequest req, out ApiErr
 			req.body = "{}".copy()
 		}
 	}
+	if proto == "awsQuery" || proto == "ec2Query" {
+		aws_query_body(ref c, ref op, ref req)
+	}
+	if proto == "restXml" {
+		aws_xml_body(ref c, ref op, ref req)
+	}
+	if c.config.aws_signing_name == "s3" || c.config.aws_signing_name == "s3-outposts" {
+		// S3 signs the payload hash and wants it in a header.
+		req.headers.put("X-Amz-Content-Sha256", hex_of(Sha256.hash(req.body)))
+	}
 	const parts = parse_url(req.url)
 	var host = parts.host.copy()
 	if (parts.secure && parts.port != 443) || (!parts.secure && parts.port != 80) {
@@ -1634,6 +1667,10 @@ pub func glue_response = (ref Client c, ref Operation op, ref HttpResponse res) 
 	if c.config.glue == "grpc_web" {
 		grpc_web_response(ref c, ref op, ref res)
 	}
+	const proto = c.config.aws_protocol.copy()
+	if c.config.glue == "aws" && (proto == "awsQuery" || proto == "ec2Query" || proto == "restXml") {
+		aws_xml_response(ref c, ref op, ref res)
+	}
 }
 
 // -- gRPC-Web (boxd) ----------------------------------------------------------------------
@@ -1745,5 +1782,125 @@ func grpc_web_response = (ref Client c, ref Operation op, ref HttpResponse res) 
 		return
 	}
 	res.body = result.encode()
+	res.headers.put("Content-Type", "application/json")
+}
+
+// -- AWS query and XML protocols ----------------------------------------------------------
+// awsQuery / ec2Query send the input form-encoded (`Action`, `Version`, then the members
+// as query keys) to POST /; restXml sends XML bodies with REST bindings. Replies are XML,
+// read into JSON with the client's shape table (Distilled/Xml.nm), and errors become
+// `{ Code, Message }` for aws_envelope.
+
+/** The JSON body the encoder built (members by name), or an empty object. **/
+func aws_json_body = (ref HttpRequest req, out Value) {
+	if req.body.length == 0 {
+		return Value.object()
+	}
+	const parsed = json_parse(req.body)
+	if !parsed.ok {
+		return Value.object()
+	}
+	return parsed.value.deep_copy()
+}
+
+func aws_query_body = (ref Client c, ref Operation op, ref HttpRequest req) {
+	var body = aws_json_body(ref req)
+	var params = List<string>()
+	params.push("Action=" + percent_encode(op.name, false))
+	params.push("Version=" + percent_encode(c.config.aws_version, false))
+	c.xml.query_params(op.xml_input, ref body, "", c.config.aws_protocol == "ec2Query", ref params)
+	var sb = StringBuilder()
+	var i = 0
+	while i < params.length; i += 1 {
+		if i > 0 {
+			sb.append('&')
+		}
+		sb.append_string_view(params.at_or_panic(i))
+	}
+	req.method = "POST".copy()
+	req.body = sb.to_string()
+	req.headers.put("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+}
+
+func aws_xml_body = (ref Client c, ref Operation op, ref HttpRequest req) {
+	const si = c.xml.index_of(op.xml_input)
+	if si < 0 || req.body.length == 0 {
+		return
+	}
+	const pi = c.xml.member_with(si, XML_PAYLOAD)
+	if pi >= 0 {
+		const s = c.xml.shapes.at_or_panic(si)
+		const m = s.members.at_or_panic(pi)
+		// A blob or string payload is the body as it is.
+		if m.target.starts_with("@") {
+			return
+		}
+		var payload = aws_json_body(ref req)
+		var sb = StringBuilder()
+		// The member's xmlName (else its name) names the root element.
+		c.xml.write(m.element, m.target, ref payload, c.config.aws_xml_namespace, ref sb)
+		req.body = sb.to_string()
+		req.headers.put("Content-Type", "application/xml")
+		return
+	}
+	var body = aws_json_body(ref req)
+	if body.length() == 0 {
+		req.body = "".copy()
+		return
+	}
+	const root = c.xml.shapes.at_or_panic(si).element.copy()
+	var sb = StringBuilder()
+	c.xml.write(root, op.xml_input, ref body, c.config.aws_xml_namespace, ref sb)
+	req.body = sb.to_string()
+	req.headers.put("Content-Type", "application/xml")
+}
+
+func aws_xml_response = (ref Client c, ref Operation op, ref HttpResponse res) {
+	if !res.ok {
+		return
+	}
+	if res.status >= 300 {
+		var b = Value.object()
+		var d = xml_parse(res.body)
+		if d.ok {
+			const e = d.find("Error")
+			if e >= 0 {
+				b.set("Code", Value.str(d.child_text(e, "Code")))
+				b.set("Message", Value.str(d.child_text(e, "Message")))
+			}
+		}
+		res.body = b.encode()
+		res.headers.put("Content-Type", "application/json")
+		return
+	}
+	if op.raw_response {
+		return
+	}
+	const si = c.xml.index_of(op.xml_output)
+	var obj = Value.object()
+	if si >= 0 && res.body.trim().length > 0 {
+		var d = xml_parse(res.body)
+		if !d.ok {
+			// Left for the decoder to report as a parse error.
+			return
+		}
+		var node = 0
+		if c.config.aws_protocol == "awsQuery" {
+			node = d.child(0, op.name + "Result")
+		}
+		const pi = c.xml.member_with(si, XML_PAYLOAD)
+		if pi >= 0 {
+			const s = c.xml.shapes.at_or_panic(si)
+			const m = s.members.at_or_panic(pi)
+			obj.set(m.name, c.xml.read(ref d, 0, m.target))
+		}
+		if pi < 0 && node >= 0 {
+			obj = c.xml.read_struct(ref d, node, si)
+		}
+	}
+	if si >= 0 {
+		c.xml.read_http(si, res.status, ref res.headers, ref obj)
+	}
+	res.body = obj.encode()
 	res.headers.put("Content-Type", "application/json")
 }

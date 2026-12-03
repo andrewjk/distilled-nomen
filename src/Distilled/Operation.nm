@@ -80,6 +80,9 @@ pub mv struct Operation {
 	pub mv graphql = ""
 	/** Dotted path of the result under the response's `data` (`issue`, `account.byName`). **/
 	pub mv graphql_path = ""
+	/** AWS query and XML protocols: the input and output shapes in the client's table. **/
+	pub mv xml_input = ""
+	pub mv xml_output = ""
 	pub mv errors = List<ErrorDef>()
 	pub mv pagination = Pagination()
 
@@ -152,6 +155,8 @@ pub mv struct Operation {
 		op.rpc_action = self.rpc_action.copy()
 		op.graphql = self.graphql.copy()
 		op.graphql_path = self.graphql_path.copy()
+		op.xml_input = self.xml_input.copy()
+		op.xml_output = self.xml_output.copy()
 		i = 0
 		while i < self.errors.length; i += 1 {
 			ref e = self.errors.at(i)

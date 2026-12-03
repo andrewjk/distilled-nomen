@@ -1,0 +1,74 @@
+import Distilled
+import System
+import System::Test
+
+func shapes_json = (out string) {
+	return "{\"Out\":[\"s\",\"\",\"\",[[\"Users\",\"Users\",\"Users\",\"UserList\",0,\"\"],[\"IsTruncated\",\"IsTruncated\",\"IsTruncated\",\"@boolean\",0,\"\"],[\"Count\",\"Count\",\"Count\",\"@integer\",0,\"\"],[\"Tags\",\"Tag\",\"Tag\",\"TagList\",2,\"\"],[\"Attrs\",\"Attrs\",\"Attrs\",\"AttrMap\",0,\"\"],[\"ETag\",\"ETag\",\"ETag\",\"@string\",4,\"ETag\"],[\"Meta\",\"Meta\",\"Meta\",\"MetaMap\",8,\"x-amz-meta-\"]]],\"UserList\":[\"l\",\"User\",\"member\"],\"User\":[\"s\",\"\",\"\",[[\"Name\",\"UserName\",\"UserName\",\"@string\",0,\"\"],[\"Id\",\"Id\",\"id\",\"@string\",1,\"\"]]],\"TagList\":[\"l\",\"Tag\",\"member\"],\"Tag\":[\"s\",\"\",\"\",[[\"Key\",\"Key\",\"Key\",\"@string\",0,\"\"],[\"Value\",\"Value\",\"Value\",\"@string\",0,\"\"]]],\"AttrMap\":[\"m\",\"@string\",\"@string\",\"key\",\"value\"],\"MetaMap\":[\"m\",\"@string\",\"@string\",\"key\",\"value\"],\"In\":[\"s\",\"Req\",\"https://example.com/doc/\",[[\"Names\",\"Names\",\"Name\",\"NameList\",0,\"\"],[\"Flat\",\"Flat\",\"Flat\",\"NameList\",2,\"\"],[\"Labels\",\"Labels\",\"Labels\",\"AttrMap\",0,\"\"],[\"Inner\",\"Inner\",\"Inner\",\"User\",0,\"\"],[\"Bucket\",\"Bucket\",\"Bucket\",\"@string\",16,\"\"]]],\"NameList\":[\"l\",\"@string\",\"member\"]}"
+}
+
+pub func test_parse = (ref Tester t) {
+	const d = xml_parse("<?xml version=\"1.0\"?>\n<!-- c --><a:Root xmlns:a=\"u\" k='v &amp; w'><b>1 &lt; 2</b><b/><c><![CDATA[<x>]]></c>&#65;&#x42;</a:Root>")
+	t.expect(d.ok, d.problem)
+	t.expect(d.length() == 4 && d.name(0) == "Root", "names")
+	t.expect(d.children(0, "b").length == 2, "children")
+	t.expect(d.child_text(0, "b") == "1 < 2", d.child_text(0, "b"))
+	t.expect(d.child_text(0, "c") == "<x>", d.child_text(0, "c"))
+	t.expect((d.attr(0, "k") ?? "".copy()) == "v & w", "attr")
+	t.expect(d.text(0) == "AB", d.text(0))
+	t.expect(d.find("c") == 3, "find")
+	const bad = xml_parse("<a><b></a>")
+	t.expect(!bad.ok && bad.problem == "</a> closes <b>", bad.problem)
+	t.expect(!xml_parse("").ok, "empty")
+	t.expect(xml_escape("a<b & \"c\"") == "a&lt;b &amp; &quot;c&quot;", "escape")
+}
+
+pub func test_read = (ref Tester t) {
+	const shapes = xml_shapes(shapes_json())
+	var d = xml_parse("<R><Users><member id=\"u1\"><UserName>ann</UserName></member><member id=\"u2\"><UserName>bo</UserName></member></Users><IsTruncated>false</IsTruncated><Count>2</Count><Tag><Key>a</Key><Value>1</Value></Tag><Tag><Key>b</Key><Value/></Tag><Attrs><entry><key>x</key><value>y</value></entry></Attrs><Unknown>z</Unknown></R>")
+	t.expect(d.ok, d.problem)
+	var v = shapes.read_struct(ref d, 0, shapes.index_of("Out"))
+	var headers = Headers()
+	headers.add("ETag", "\"abc\"")
+	headers.add("x-amz-meta-Color", "red")
+	shapes.read_http(shapes.index_of("Out"), 200, ref headers, ref v)
+	const got = v.encode()
+	t.expect(got == "{\"Users\":[{\"Name\":\"ann\",\"Id\":\"u1\"},{\"Name\":\"bo\",\"Id\":\"u2\"}],\"IsTruncated\":false,\"Count\":2,\"Tags\":[{\"Key\":\"a\",\"Value\":\"1\"},{\"Key\":\"b\",\"Value\":\"\"}],\"Attrs\":{\"x\":\"y\"},\"ETag\":\"\\\"abc\\\"\",\"Meta\":{\"color\":\"red\"}}", got)
+	var empty = xml_parse("<R><Users/></R>")
+	const none = shapes.read_struct(ref empty, 0, shapes.index_of("Out")).encode()
+	t.expect(none == "{\"Users\":[]}", none)
+}
+
+pub func test_query = (ref Tester t) {
+	const shapes = xml_shapes(shapes_json())
+	const parsed = json_parse("{\"Names\":[\"a b\",\"c\"],\"Flat\":[\"f\"],\"Labels\":{\"k\":\"v\"},\"Inner\":{\"Name\":\"n\",\"Id\":\"i\"},\"Bucket\":\"x\",\"Empty\":null}")
+	var input = parsed.value.deep_copy()
+	var params = List<string>()
+	shapes.query_params("In", ref input, "", false, ref params)
+	var sb = StringBuilder()
+	var i = 0
+	while i < params.length; i += 1 {
+		if i > 0 {
+			sb.append('&')
+		}
+		sb.append_string_view(params.at_or_panic(i))
+	}
+	const q = sb.to_string()
+	t.expect(q == "Names.member.1=a%20b&Names.member.2=c&Flat.1=f&Labels.entry.1.key=k&Labels.entry.1.value=v&Inner.UserName=n&Inner.Id=i&Bucket=x", q)
+	var ec2 = List<string>()
+	var empty_list = json_parse("{\"Names\":[]}").value.deep_copy()
+	shapes.query_params("In", ref empty_list, "", false, ref ec2)
+	t.expect(ec2.length == 1 && ec2.at_or_panic(0) == "Names=", "an empty awsQuery list is Key=")
+	var ec2b = List<string>()
+	shapes.query_params("In", ref empty_list, "", true, ref ec2b)
+	t.expect(ec2b.length == 0, "ec2Query leaves it out")
+}
+
+pub func test_write = (ref Tester t) {
+	const shapes = xml_shapes(shapes_json())
+	const parsed = json_parse("{\"Names\":[\"a&b\"],\"Flat\":[\"f\",\"g\"],\"Labels\":{\"k\":\"v\"},\"Inner\":{\"Name\":\"n\",\"Id\":\"i\"},\"Bucket\":\"x\"}")
+	var input = parsed.value.deep_copy()
+	var sb = StringBuilder()
+	shapes.write("Req", "In", ref input, "", ref sb)
+	const x = sb.to_string()
+	t.expect(x == "<Req xmlns=\"https://example.com/doc/\"><Name><member>a&amp;b</member></Name><Flat>f</Flat><Flat>g</Flat><Labels><entry><key>k</key><value>v</value></entry></Labels><Inner id=\"i\"><UserName>n</UserName></Inner></Req>", x)
+}

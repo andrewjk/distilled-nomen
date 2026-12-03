@@ -107,6 +107,9 @@ pub mv struct ProviderConfig {
 	pub mv aws_signing_name = ""
 	pub mv aws_endpoint_prefix = ""
 	pub mv aws_target_prefix = ""
+	/** awsQuery / ec2Query: the API version; restXml: the service's xmlns. **/
+	pub mv aws_version = ""
+	pub mv aws_xml_namespace = ""
 	/** GraphQL providers: the endpoint path, its Accept header, the options that carry
 	 * credentials (one must be set, else `graphql_missing`) and the errors matched by
 	 * `errors[0].extensions.code` (and message). **/
@@ -335,6 +338,8 @@ pub mv struct Client {
 	pub mv Value glue_state = Value.object()
 	/** The descriptor table of a gRPC provider (Distilled/Proto.nm); empty otherwise. **/
 	pub mv proto = ProtoTable()
+	/** The XML shape table of an AWS query or XML service (Distilled/Xml.nm). **/
+	pub mv xml = XmlShapes()
 
 	/** Set option `name` (an unknown name is a `ConfigError` on the next call). **/
 	pub func set = (ref self, view string name, view string value) {
