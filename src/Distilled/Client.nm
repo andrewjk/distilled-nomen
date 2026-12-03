@@ -325,6 +325,8 @@ pub mv struct Client {
 	mv oauth_token = ""
 	mv oauth_key = ""
 	var oauth_refresh_at_ms = 0
+	/** Provider glue's own state (Questrade's rotated tokens). **/
+	pub mv Value glue_state = Value.object()
 
 	/** Set option `name` (an unknown name is a `ConfigError` on the next call). **/
 	pub func set = (ref self, view string name, view string value) {
@@ -915,7 +917,7 @@ pub mv struct Client {
 	}
 
 	// One request over the scripted transport or a socket.
-	func send = (ref self, ref HttpRequest req, out HttpResponse) {
+	pub func send = (ref self, ref HttpRequest req, out HttpResponse) {
 		if self.scripted {
 			return self.script.send(ref req)
 		}

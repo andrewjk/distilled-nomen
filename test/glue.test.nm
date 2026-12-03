@@ -263,3 +263,30 @@ pub func test_scaleway = (ref Tester t) {
 	const odd = call_text(ref c, mv op, ref input)
 	t.expect(odd == "UnknownScalewayError 418: odd", odd)
 }
+
+pub func test_questrade = (ref Tester t) {
+	var c = glued_base("questrade", "{api_server}")
+	c.config.option("access_token", "", "", false, true)
+	c.config.option("api_server", "", "", false, false)
+	c.config.option("refresh_token", "", "", false, true)
+	c.config.option("login_url", "https://login.questrade.com", "", false, false)
+	c.config.headers.add("Authorization", "Bearer {access_token}")
+	var input = Value.object()
+	const missing = call_text(ref c, Operation("Time", "GET", "/v1/time"), ref input)
+	t.expect(missing.starts_with("ConfigError"), missing)
+	c.set("refresh_token", "r1")
+	c.script.reply(200, "{\"access_token\":\"a1\",\"refresh_token\":\"r2\",\"api_server\":\"https://api01.iq.questrade.com/\",\"expires_in\":1800}")
+	c.script.reply(200, "{\"time\":\"now\"}")
+	c.script.reply(200, "{\"time\":\"later\"}")
+	const first = call_text(ref c, Operation("Time", "GET", "/v1/time"), ref input)
+	t.expect(first == "{\"time\":\"now\"}", first)
+	t.expect(scripted_requests.length >= 2, "two requests")
+	const redeem = scripted_requests.at_or_panic(scripted_requests.length - 2).copy()
+	t.expect(first_line(redeem) == "GET https://login.questrade.com/oauth2/token?grant_type=refresh_token&refresh_token=r1", first_line(redeem))
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api01.iq.questrade.com/v1/time", first_line(req))
+	t.expect(req.contains("authorization: Bearer a1\n"), req)
+	// The token is reused: no second redemption.
+	const again = call_text(ref c, Operation("Time", "GET", "/v1/time"), ref input)
+	t.expect(again == "{\"time\":\"later\"}", again)
+}

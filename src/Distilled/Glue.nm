@@ -113,6 +113,16 @@ func glue_hex = (int c, out int) {
 pub func glue_option = (ref Client c, view string name, view string value, out string) {
 	const glue = c.config.glue.copy()
 	const v = value.to_string()
+	if glue == "questrade" && (name == "access_token" || name == "api_server") {
+		const own = c.raw_get("access_token").length > 0 && c.raw_get("api_server").length > 0
+		if own && name == "api_server" {
+			return questrade_server(v)
+		}
+		if own {
+			return v
+		}
+		return c.glue_state.text_of(name.to_string())
+	}
 	if glue == "chronosphere" && name == "base_url" && v.length > 0 {
 		const t = trim_slashes(v)
 		const lower = t.to_lowercase()
@@ -204,6 +214,12 @@ pub func glue_option = (ref Client c, view string name, view string value, out s
 /** Configuration errors the provider's settings hook raises, checked before a call. **/
 pub func glue_check = (ref Client c, ref Operation op, out ApiError?) {
 	const glue = c.config.glue.copy()
+	if glue == "questrade" {
+		const e = questrade_redeem(ref c)
+		if e.tag.length > 0 {
+			return e.deep_copy()
+		}
+	}
 	if glue == "zendesk" {
 		const access = c.get("access_token") ?? "".copy()
 		const api = c.get("api_token") ?? "".copy()
@@ -956,4 +972,82 @@ func scaleway_locality = (ref Client c, ref Operation op, ref Value input, view 
 			input.set(key, Value.str(v))
 		}
 	}
+}
+
+// Questrade's API server root: no trailing slashes, no `/v1`.
+func questrade_server = (view string v, out string) {
+	var t = trim_slashes(v)
+	if t.ends_with("/v1") {
+		t = t.substring(0, t.length - 3)
+	}
+	return t
+}
+
+// Questrade: without access_token and api_server, redeem the refresh token (each one
+// redeems once; the answer carries the next) and keep the access token until 60 s before
+// it expires. An empty tag: nothing to report.
+func questrade_redeem = (ref Client c, out ApiError) {
+	if c.raw_get("access_token").length > 0 && c.raw_get("api_server").length > 0 {
+		return ApiError()
+	}
+	const first = c.raw_get("refresh_token")
+	if first.length == 0 {
+		return config_error("refresh_token", "QUESTRADE_REFRESH_TOKEN, or QUESTRADE_ACCESS_TOKEN with QUESTRADE_API_SERVER, is required")
+	}
+	var login = c.raw_get("login_url")
+	if login.length == 0 {
+		login = "https://login.questrade.com".copy()
+	}
+	const key = first + "\n" + login
+	const now = Time.now_ms() as int
+	const same = c.glue_state.text_of("key") == key
+	const until = c.glue_state.get_int("refresh_at_ms") ?? 0
+	if same && now < until {
+		return ApiError()
+	}
+	var token = first.copy()
+	if same {
+		token = c.glue_state.text_of("next")
+	}
+	const origin = origin_of(login)
+	const label = "Questrade refresh token redemption failed: "
+	if origin.length == 0 {
+		return config_error("refresh_token", label + "the login URL " + login + " is not a URL")
+	}
+	var req = HttpRequest()
+	req.method = "GET".copy()
+	req.url = origin + "/oauth2/token?grant_type=refresh_token&refresh_token=" + percent_encode(token, false)
+	req.headers.put("Accept", "application/json")
+	const res = c.send(ref req)
+	if !res.ok {
+		return config_error("refresh_token", label + "request to " + login + " failed")
+	}
+	if res.status < 200 || res.status >= 300 {
+		return config_error("refresh_token", label + login + " answered \{res.status} (a refresh token redeems once -- use the one the last redemption returned)")
+	}
+	const parsed = json_parse(res.body)
+	if !parsed.ok || !parsed.value.is_object() {
+		return config_error("refresh_token", label + login + " answered with a body that is not JSON")
+	}
+	const body = parsed.value.deep_copy()
+	const strings = body.kind_of("access_token") == JsonKind.string && body.kind_of("refresh_token") == JsonKind.string
+	if !strings || body.kind_of("api_server") != JsonKind.string {
+		return config_error("refresh_token", label + "the answer has no access_token, refresh_token or api_server")
+	}
+	var ttl = body.get_int("expires_in") ?? 0
+	if ttl <= 0 {
+		ttl = 1800
+	}
+	var reuse = ttl - 60
+	if reuse < 60 {
+		reuse = 60
+	}
+	var state = Value.object()
+	state.set("key", Value.str(key))
+	state.set("next", Value.str(body.text_of("refresh_token")))
+	state.set("access_token", Value.str(body.text_of("access_token")))
+	state.set("api_server", Value.str(questrade_server(body.text_of("api_server"))))
+	state.set("refresh_at_ms", Value.int(now + reuse * 1000))
+	c.glue_state = mv state
+	return ApiError()
 }
