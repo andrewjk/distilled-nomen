@@ -9,6 +9,7 @@ import Distilled::DigitalOcean::Digitalocean
 import Distilled::Discord
 import Distilled::Docker
 import Distilled::Doppler
+import Distilled::Elasticsearch
 import Distilled::Entire::Agents
 import Distilled::Exa::Api
 import Distilled::FlyIo::Machines
@@ -136,6 +137,21 @@ pub func test_smoke_doppler = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.doppler.com/v3/me", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_elasticsearch = (ref Tester t) {
+	var c = Elasticsearch()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key", "test_api_key")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.info(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET http://localhost:9200/", first_line(req))
+	t.expect(req.contains("authorization: test_api_key\n"), "auth")
 }
 
 pub func test_smoke_entire = (ref Tester t) {
