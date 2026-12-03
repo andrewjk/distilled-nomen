@@ -8,6 +8,7 @@ import Distilled::Discord
 import Distilled::Docker
 import Distilled::Doppler
 import Distilled::Forgejo::Activitypub
+import Distilled::Grafana
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -109,4 +110,20 @@ pub func test_smoke_forgejo = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://smoke.test/activitypub/actor", first_line(req))
 	t.expect(req.contains("authorization: test_token\n"), "auth")
+}
+
+pub func test_smoke_grafana = (ref Tester t) {
+	var c = Grafana()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("org_id", "test_org_id")
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_current_org(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET http://localhost:3000/org", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
