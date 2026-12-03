@@ -6,6 +6,7 @@ import Distilled
 import Distilled::NetBird
 import Distilled::Notion::AgentSkills
 import Distilled::Npm::Access
+import Distilled::Okta
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -76,4 +77,19 @@ pub func test_smoke_npm = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://registry.npmjs.org/-/org/l1/package", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
+}
+
+pub func test_smoke_okta = (ref Tester t) {
+	var c = Okta()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_token", "test_api_token")
+	c.set("base_url", "https://smoke.test")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_org_settings(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/api/v1/org", first_line(req))
 }
