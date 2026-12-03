@@ -32,6 +32,11 @@ for pkg in "$@"; do
 		cp "$f" "$out/"
 		count=$((count + 1))
 	done
+	# S3 ships no spec of its own: its model is the AWS package's s3.json.
+	if [ "$pkg" = s3 ] && [ "$count" = 0 ] && [ -e "$distilled/packages/aws/.generated-specs/s3.json" ]; then
+		cp "$distilled/packages/aws/.generated-specs/s3.json" "$out/"
+		count=1
+	fi
 	# GraphQL providers (linear, railway, expo-eas): scripts/graphql_gen.py reads this.
 	for f in "$dir"/.generated-graphql/*.json; do
 		[ -e "$f" ] || continue
