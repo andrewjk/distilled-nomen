@@ -60,6 +60,12 @@ pub mv struct Operation {
 	pub var has_body = false
 	/** Sent without credentials (the provider's `public_operations`). **/
 	pub var anonymous = false
+	/** The OpenAPI server the operation runs on (`smithy.api#http` `server`), or "". **/
+	pub mv server = ""
+	/** The operation's own server URL (`smithy.api#http` `baseUrl`), or "". **/
+	pub mv base_url = ""
+	/** The `Accept` header, when the operation names one. **/
+	pub mv accept = ""
 	pub mv content_type = "application/json"
 	pub mv errors = List<ErrorDef>()
 	pub mv pagination = Pagination()
@@ -124,6 +130,9 @@ pub mv struct Operation {
 		op.raw_response = self.raw_response
 		op.has_body = self.has_body
 		op.anonymous = self.anonymous
+		op.server = self.server.copy()
+		op.base_url = self.base_url.copy()
+		op.accept = self.accept.copy()
 		op.content_type = self.content_type.copy()
 		i = 0
 		while i < self.errors.length; i += 1 {

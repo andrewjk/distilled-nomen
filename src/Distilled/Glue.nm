@@ -1,0 +1,807 @@
+import System
+
+// Provider glue: what a Distilled package hand-writes beyond its spec (credentials.ts,
+// protocol.ts), ported from distilled-lua's providers/glue/*.lua. A provider spec names
+// its glue (`"glue": "glue/github.lua"`), the generator sets `config.glue` to the bare
+// name, and the client calls these hooks, which dispatch on it. One file rather than a
+// trait object per provider: trait-typed fields are not supported yet (FOLLOWUP.md).
+
+/** The tag `glue_success` returns to have a 2xx answer read as a failure. **/
+pub const READ_AS_FAILURE = "__read_as_failure"
+
+func trim_slashes = (view string s, out string) {
+	var t = s.to_string()
+	while t.ends_with("/") {
+		t = t.substring(0, t.length - 1)
+	}
+	return t
+}
+
+func strip_scheme = (view string s, out string) {
+	const t = s.to_string()
+	const lower = t.to_lowercase()
+	if lower.starts_with("https://") {
+		return t.substring(8, t.length)
+	}
+	if lower.starts_with("http://") {
+		return t.substring(7, t.length)
+	}
+	return t
+}
+
+// The scheme and authority of a URL (`https://a.example.com`), or "" when it has none.
+func origin_of = (view string url, out string) {
+	const t = url.to_string()
+	const at = t.index_of("://")
+	if at <= 0 {
+		return "".copy()
+	}
+	var end = t.length
+	const slash = t.index_of_from("/", at + 3)
+	if slash >= 0 {
+		end = slash
+	}
+	return t.substring(0, end)
+}
+
+func replace_all = (view string text, view string find, view string by, out string) {
+	var sb = StringBuilder()
+	const t = text.to_string()
+	const f = find.to_string()
+	var start = 0
+	var at = t.index_of_from(f, 0)
+	while at >= 0 {
+		sb.append_string_view(t.substring(start, at))
+		sb.append_string_view(by)
+		start = at + f.length
+		at = t.index_of_from(f, start)
+	}
+	sb.append_string_view(t.substring(start, t.length))
+	return sb.to_string()
+}
+
+func first_segment = (view string uri, out string) {
+	var t = uri.to_string()
+	while t.starts_with("/") {
+		t = t.substring(1, t.length)
+	}
+	const slash = t.index_of("/")
+	if slash >= 0 {
+		return t.substring(0, slash)
+	}
+	return t
+}
+
+func percent_decode = (view string s, out string) {
+	var sb = StringBuilder()
+	const t = s.to_string()
+	var i = 0
+	while i < t.length; i += 1 {
+		const c = t.char_code_at_or(i, 0)
+		if c == 37 && i + 2 < t.length {
+			const v = glue_hex(t.char_code_at_or(i + 1, 0)) * 16 + glue_hex(t.char_code_at_or(i + 2, 0))
+			sb.append(v as char)
+			i += 2
+		} else {
+			sb.append(c as char)
+		}
+	}
+	return sb.to_string()
+}
+
+func glue_hex = (int c, out int) {
+	if c >= 48 && c <= 57 {
+		return c - 48
+	}
+	if c >= 97 && c <= 102 {
+		return c - 87
+	}
+	if c >= 65 && c <= 70 {
+		return c - 55
+	}
+	return 0
+}
+
+// ---------------------------------------------------------------------------------------
+// Option values (Distilled's `settings` hooks)
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Option `name`'s value after the provider's own rules; `value` is "" when unset, and ""
+ * comes back for "still unset".
+ **/
+pub func glue_option = (ref Client c, view string name, view string value, out string) {
+	const glue = c.config.glue.copy()
+	const v = value.to_string()
+	if glue == "chronosphere" && name == "base_url" && v.length > 0 {
+		const t = trim_slashes(v)
+		const lower = t.to_lowercase()
+		if lower.starts_with("http://") || lower.starts_with("https://") {
+			return t
+		}
+		if t.contains(".") {
+			return "https://" + t
+		}
+		return "https://" + t + ".chronosphere.io"
+	}
+	if glue == "fly_io" && name == "base_url" && v.length > 0 {
+		const t = trim_slashes(v.trim())
+		if t.ends_with("/v1") {
+			return t.substring(0, t.length - 3)
+		}
+		return t
+	}
+	if glue == "onepassword" && name == "base_url" && v.length == 0 {
+		const host = c.get("connect_host") ?? "".copy()
+		if host.length == 0 {
+			return "".copy()
+		}
+		const t = trim_slashes(host)
+		if t.to_lowercase().ends_with("/v1") {
+			return t
+		}
+		return t + "/v1"
+	}
+	if glue == "zendesk" && name == "subdomain" && v.length > 0 {
+		const host = trim_slashes(strip_scheme(v.trim()))
+		if host.contains(".") {
+			return "https://" + host
+		}
+		return "https://" + host + ".zendesk.com"
+	}
+	if glue == "proxmox" && name == "endpoint" && v.length > 0 {
+		// Validated by glue_check; normalized here.
+		const t = trim_slashes(v)
+		const authority = strip_scheme(origin_of(t))
+		return "https://" + authority.to_lowercase() + "/api2/json"
+	}
+	if glue == "rivet" && name == "endpoint" && v.length > 0 {
+		var t = v.copy()
+		const at = t.index_of("@")
+		const scheme_end = t.index_of("://")
+		if at > scheme_end && scheme_end > 0 {
+			t = t.substring(0, scheme_end + 3) + t.substring(at + 1, t.length)
+		}
+		return trim_slashes(t)
+	}
+	if glue == "rivet" && name == "token" && v.length == 0 {
+		// The token may ride in the endpoint's userinfo (`https://ns:token@host`).
+		const endpoint = c.raw_get("endpoint")
+		const scheme_end = endpoint.index_of("://")
+		const at = endpoint.index_of("@")
+		if scheme_end > 0 && at > scheme_end {
+			const userinfo = endpoint.substring(scheme_end + 3, at)
+			const colon = userinfo.index_of(":")
+			if colon >= 0 {
+				return percent_decode(userinfo.substring(colon + 1, userinfo.length))
+			}
+		}
+		return "".copy()
+	}
+	if glue == "mailchimp" && name == "server_prefix" && v.length == 0 {
+		// A base URL given outright (not the default template) needs no data centre.
+		const given = c.raw_get("base_url")
+		if given.length > 0 && !given.contains("{server_prefix}") {
+			return "".copy()
+		}
+		// The data centre is the API key's suffix: `<key>-us21`.
+		const key = c.get("api_key") ?? "".copy()
+		var dash = -1
+		var i = 0
+		while i < key.length; i += 1 {
+			if key.char_code_at_or(i, 0) == 45 {
+				dash = i
+			}
+		}
+		if dash < 0 {
+			return "".copy()
+		}
+		return key.substring(dash + 1, key.length).to_lowercase()
+	}
+	return v
+}
+
+/** Configuration errors the provider's settings hook raises, checked before a call. **/
+pub func glue_check = (ref Client c, ref Operation op, out ApiError?) {
+	const glue = c.config.glue.copy()
+	if glue == "zendesk" {
+		const access = c.get("access_token") ?? "".copy()
+		const api = c.get("api_token") ?? "".copy()
+		const email = c.get("email") ?? "".copy()
+		if access.length == 0 && api.length > 0 && email.length == 0 {
+			return config_error("email", "Zendesk: pass email (or set ZENDESK_EMAIL) with api_token")
+		}
+	}
+	if glue == "proxmox" {
+		const endpoint = c.raw_get("endpoint")
+		if endpoint.length == 0 {
+			return config_error("endpoint", "Proxmox: option endpoint is required: pass endpoint = ... or set PROXMOX_ENDPOINT")
+		}
+		const origin = origin_of(endpoint)
+		const path = trim_slashes(endpoint.substring(origin.length, endpoint.length))
+		const https = endpoint.to_lowercase().starts_with("https://")
+		if !https || origin.length <= 8 || origin.contains("@") || endpoint.contains("?") || endpoint.contains("#") {
+			return config_error("endpoint", "Proxmox endpoint must be an HTTPS URL without credentials, query or fragment")
+		}
+		if path.length > 0 && path != "/api2/json" {
+			return config_error("endpoint", "Proxmox endpoint path must be /api2/json")
+		}
+	}
+	if glue == "rivet" && (c.get("token") ?? "".copy()).length == 0 {
+		return config_error("token", "Rivet: RIVET_TOKEN is required (or put the token in RIVET_ENDPOINT's userinfo)")
+	}
+	if glue == "mailchimp" {
+		const prefix = c.get("server_prefix") ?? "".copy()
+		const base = c.raw_get("base_url")
+		if prefix.length == 0 && (base.length == 0 || base.contains("{server_prefix}")) {
+			return config_error("server_prefix", "Mailchimp API key has no data-centre suffix (expected <key>-<dc>, e.g. ...-us21); pass server_prefix")
+		}
+	}
+	return null
+}
+
+// ---------------------------------------------------------------------------------------
+// Base URLs per operation (Distilled's `base_url` hooks)
+// ---------------------------------------------------------------------------------------
+
+/** The base URL for `op`; `base` is the base URL option's value (maybe ""). **/
+pub func glue_base_url = (ref Client c, ref Operation op, view string base, out string ! CallError) {
+	const glue = c.config.glue.copy()
+	const uri = op.uri.copy()
+	if glue == "inngest" {
+		var b = base.to_string()
+		if b.length == 0 {
+			b = "https://api.inngest.com/v2".copy()
+		}
+		if uri.starts_with("/v1/") {
+			const origin = origin_of(b)
+			if origin.length > 0 {
+				return origin
+			}
+		}
+		return b
+	}
+	if glue == "iceberg" {
+		const catalog = c.get("uri") ?? "".copy()
+		if catalog.length == 0 {
+			return .failed(config_error("uri", "Iceberg: option uri is required: pass uri = ... or set ICEBERG_CATALOG_URI"))
+		}
+		const root = trim_slashes(catalog) + "/v1"
+		var prefix = c.get("prefix") ?? "".copy()
+		while prefix.starts_with("/") {
+			prefix = prefix.substring(1, prefix.length)
+		}
+		prefix = trim_slashes(prefix)
+		if uri == "/config" || prefix.length == 0 {
+			return root
+		}
+		return root + "/" + prefix
+	}
+	if glue == "digitalocean" {
+		const server = op.server.copy()
+		if server.length == 0 {
+			if base.length > 0 {
+				return base.to_string()
+			}
+			return "https://api.digitalocean.com".copy()
+		}
+		if server == "inference" {
+			return c.get("inference_base_url") ?? "".copy()
+		}
+		if server == "actions" {
+			return c.get("actions_base_url") ?? "".copy()
+		}
+		return .failed(make_error("SdkError", 0, "DigitalOcean operation runs on server \"" + server + "\", which has no base URL in the options"))
+	}
+	if glue == "daytona" {
+		if uri == "/organization" || uri.starts_with("/organization/") {
+			return c.get("analytics_base_url") ?? "".copy()
+		}
+		const first = first_segment(uri)
+		const toolbox_roots = first == "computeruse" || first == "env" || first == "files" || first == "git"
+		|| first == "init" || first == "lsp" || first == "port" || first == "process" || first == "system"
+		|| first == "user-home-dir" || first == "version" || first == "work-dir"
+		if !toolbox_roots {
+			if base.length > 0 {
+				return base.to_string()
+			}
+			return "https://app.daytona.io/api".copy()
+		}
+		const toolbox = c.raw_get("toolbox_base_url")
+		if !toolbox.contains("{sandboxId}") {
+			return toolbox
+		}
+		const sandbox = c.get("sandbox_id") ?? "".copy()
+		if sandbox.length == 0 {
+			return .failed(config_error("sandbox_id", "Daytona toolbox calls are sandbox-scoped (" + toolbox + "): configure a sandbox (DAYTONA_SANDBOX_ID or sandbox_id = ...) to call them"))
+		}
+		return replace_all(toolbox, "{sandboxId}", sandbox)
+	}
+	if glue == "s2" {
+		const basin_scoped = uri == "/streams" || uri.starts_with("/streams/")
+		if !basin_scoped {
+			const account = c.get("account_endpoint") ?? "".copy()
+			if account.length > 0 {
+				return account
+			}
+			return "https://a.s2.dev/v1".copy()
+		}
+		const basin = c.get("basin") ?? "".copy()
+		const endpoint = c.raw_get("basin_endpoint")
+		if basin.length == 0 {
+			return .failed(config_error("basin", "S2 operation on " + uri + " is basin-scoped (" + endpoint + "): configure a basin (S2_BASIN or basin = ...) to call it"))
+		}
+		return replace_all(endpoint, "{basin}", basin)
+	}
+	if glue == "stackit" {
+		if base.length > 0 {
+			return base.to_string()
+		}
+		const server = op.base_url.copy()
+		if server.length == 0 {
+			return .failed(config_error("base_url", "STACKIT operation has no server base URL: pass base_url = ... or set STACKIT_API_BASE_URL"))
+		}
+		return stackit_region(server, c.get("region") ?? "".copy())
+	}
+	if glue == "namespacelabs" {
+		const service = first_segment(uri)
+		var host = "global".copy()
+		if service.starts_with("namespace.cloud.compute.") || service.starts_with("namespace.cloud.builder.")
+		|| service.starts_with("namespace.experimental.compute.") {
+			host = "compute".copy()
+		}
+		if service.starts_with("namespace.cloud.storage.") {
+			host = "storage".copy()
+		}
+		if service.starts_with("namespace.cloud.github.") || service.starts_with("namespace.private.") {
+			host = "private".copy()
+		}
+		const region = c.get("region") ?? "".copy()
+		if host == "compute" {
+			const v = c.get("compute_base_url") ?? "".copy()
+			if v.length > 0 {
+				return v
+			}
+			return "https://" + region + ".compute.namespaceapis.com"
+		}
+		if host == "storage" {
+			const v = c.get("storage_base_url") ?? "".copy()
+			if v.length > 0 {
+				return v
+			}
+			return "https://" + region + ".storage.namespaceapis.com"
+		}
+		if host == "private" {
+			return c.get("private_api_base_url") ?? "".copy()
+		}
+		const v = c.get("global_base_url") ?? "".copy()
+		if v.length > 0 {
+			return v
+		}
+		return "https://global.namespaceapis.com".copy()
+	}
+	return base.to_string()
+}
+
+// STACKIT's per-operation server URL in `region` ("global" leaves it unregioned).
+func stackit_region = (view string spec_url, view string region, out string) {
+	const url = spec_url.to_string()
+	const r = region.to_string()
+	if url.contains("{region}") {
+		if r == "global" {
+			return replace_all(url, "{region}", "")
+		}
+		var value = r.copy()
+		if url.contains("{region}stackit") && !r.ends_with(".") {
+			value = r + "."
+		}
+		return replace_all(url, "{region}", value)
+	}
+	if r == "global" || r.length == 0 {
+		return url
+	}
+	const marker = ".api.stackit.cloud"
+	const at = url.to_lowercase().index_of(marker)
+	if url.to_lowercase().starts_with("https://") && at > 8 {
+		const after = url.substring(at + marker.length, url.length)
+		if after.length == 0 || after.starts_with(":") || after.starts_with("/") || after.starts_with("?") {
+			return url.substring(0, at) + ".api." + r + ".stackit.cloud" + after
+		}
+	}
+	return url
+}
+
+// ---------------------------------------------------------------------------------------
+// Errors (Distilled's `error_envelope`, `classify_error` and `unknown_error` hooks)
+// ---------------------------------------------------------------------------------------
+
+/** The provider's reading of an error body: sets `info.code` and `info.message`. **/
+pub func glue_envelope = (ref Client c, ref FailureInfo info) {
+	const glue = c.config.glue.copy()
+	if !info.body.is_object() {
+		return
+	}
+	if glue == "celld" {
+		const e = info.body.field("error")
+		const ok = info.body.get_bool("ok") ?? true
+		if !ok && e.is_string() == false && e.is_object() {
+			const kind = e.text_of("kind")
+			const reason = e.text_of("reason")
+			if e.kind_of("kind") == JsonKind.string && e.kind_of("reason") == JsonKind.string {
+				info.message = kind + ": " + reason
+			}
+		}
+		return
+	}
+	if glue == "entire" {
+		entire_envelope(ref info)
+		return
+	}
+	if glue == "rivet" {
+		const group = info.body.text_of("group")
+		const code = info.body.text_of("code")
+		info.message = info.body.text_of("message")
+		info.code = "".copy()
+		if group.length > 0 && code.length > 0 {
+			info.code = group + "." + code
+		}
+		if group.length == 0 && code.length > 0 {
+			info.code = code.copy()
+		}
+		return
+	}
+	if glue == "mailchimp" {
+		const m = mailchimp_problem(info.body)
+		if m.length > 0 {
+			info.message = m.copy()
+		}
+		return
+	}
+	if glue == "proxmox" {
+		proxmox_envelope(ref info)
+		return
+	}
+}
+
+func entire_envelope = (ref FailureInfo info) {
+	var parts = List<string>()
+	var head = info.body.text_of("detail")
+	if head.length == 0 {
+		head = info.body.text_of("error")
+	}
+	if head.length == 0 {
+		head = info.body.text_of("title")
+	}
+	if head.length > 0 {
+		parts.push(head.copy())
+	}
+	const list = info.body.field("errors")
+	var i = 0
+	while list.is_array() && i < list.length(); i += 1 {
+		const e = list.at(i)
+		const message = e.text_of("message")
+		const location = e.text_of("location")
+		if message.length > 0 && location.length > 0 {
+			parts.push(location + ": " + message)
+		}
+		if message.length > 0 && location.length == 0 {
+			parts.push(message.copy())
+		}
+	}
+	var sb = StringBuilder()
+	i = 0
+	while i < parts.length; i += 1 {
+		if i > 0 {
+			sb.append_string_view("; ")
+		}
+		sb.append_string_view(parts.at_or_panic(i))
+	}
+	info.message = sb.to_string()
+	var code = info.body.text_of("code")
+	if code.length == 0 {
+		code = info.body.text_of("title")
+	}
+	info.code = code.copy()
+}
+
+// A problem+json message (`detail`, else `title`, plus the field errors), or "".
+func mailchimp_problem = (Value body, out string) {
+	if !body.is_object() {
+		return "".copy()
+	}
+	var message = body.text_of("detail")
+	if message.length == 0 {
+		message = body.text_of("title")
+	}
+	const list = body.field("errors")
+	if message.length == 0 || !list.is_array() {
+		return message
+	}
+	var sb = StringBuilder()
+	var count = 0
+	var i = 0
+	while i < list.length(); i += 1 {
+		const e = list.at(i)
+		const field = e.text_of("field")
+		const m = e.text_of("message")
+		if m.length > 0 {
+			if count > 0 {
+				sb.append_string_view("; ")
+			}
+			if field.length > 0 {
+				sb.append_string_view(field)
+				sb.append_string_view(": ")
+			}
+			sb.append_string_view(m)
+			count += 1
+		}
+	}
+	if count == 0 {
+		return message
+	}
+	return message + " (" + sb.to_string() + ")"
+}
+
+func proxmox_envelope = (ref FailureInfo info) {
+	const message = info.body.text_of("message").trim()
+	const list = info.body.field("errors")
+	var names = List<string>()
+	var i = 0
+	while list.is_object() && i < list.length(); i += 1 {
+		if list.at(i).is_string() {
+			names.push(list.key_at(i))
+		}
+	}
+	if names.length == 0 {
+		info.message = message.copy()
+		return
+	}
+	sort_names(ref names)
+	var sb = StringBuilder()
+	if message.length > 0 {
+		sb.append_string_view(message)
+	} else {
+		sb.append_string_view("Parameter verification failed.")
+	}
+	i = 0
+	while i < names.length; i += 1 {
+		const name = names.at_or_panic(i).copy()
+		sb.append_string_view("\n")
+		sb.append_string_view(name)
+		sb.append_string_view(": ")
+		sb.append_string_view(list.text_of(name).trim())
+	}
+	info.message = sb.to_string()
+}
+
+func sort_names = (ref List<string> names) {
+	var i = 1
+	while i < names.length; i += 1 {
+		var j = i
+		while j > 0 && names.at_or_panic(j) < names.at_or_panic(j - 1); j -= 1 {
+			const a = names.at_or_panic(j).copy()
+			names.set_or_panic(j, names.at_or_panic(j - 1).copy())
+			names.set_or_panic(j - 1, mv a)
+		}
+	}
+}
+
+/**
+ * The provider's own classification of a failure, consulted before declared errors and
+ * the status map; null to fall through.
+ **/
+pub func glue_classify = (ref Client c, ref FailureInfo info, out ApiError?) {
+	const glue = c.config.glue.copy()
+	if glue == "github" {
+		const wait = github_rate_limit_wait(ref info, Time.now_ms() as int)
+		if wait < 0 {
+			return null
+		}
+		var e = builtin_error("TooManyRequests", THROTTLING_ERROR, true, true)
+		e.retry_after_ms = wait
+		return e
+	}
+	if glue == "starburst_galaxy" {
+		if info.status != 429 {
+			return null
+		}
+		var e = builtin_error("TooManyRequests", THROTTLING_ERROR, true, true)
+		const lower = info.message.to_lowercase()
+		const at = lower.index_of("try again in ")
+		var wait = info.retry_after_ms
+		if at >= 0 {
+			const seconds = parse_retry_after(lower.substring(at + 13, lower.length))
+			if seconds >= 0 {
+				wait = seconds
+			}
+		}
+		if wait > 0 {
+			e.retry_after_ms = wait
+		}
+		return e
+	}
+	if glue == "supabase" {
+		if info.message.contains("active free projects") {
+			return builtin_error("FreeProjectLimitReached", QUOTA_ERROR, false, false)
+		}
+		if info.status == 406 {
+			return builtin_error("NotFound", NOT_FOUND_ERROR, false, false)
+		}
+		return null
+	}
+	if glue == "stripe" {
+		const e = stripe_classify(ref info)
+		if e.tag.length == 0 {
+			return null
+		}
+		return e.deep_copy()
+	}
+	return null
+}
+
+// An empty tag to fall through (see glue_success on nullable returns).
+func stripe_classify = (ref FailureInfo info, out ApiError) {
+	const e = info.body.field("error")
+	if !e.is_object() || e.kind_of("type") != JsonKind.string {
+		if info.status >= 500 {
+			return ApiError()
+		}
+		return builtin_error("UnknownStripeError", 0, false, false)
+	}
+	info.message = e.text_of("message")
+	info.code = e.text_of("code")
+	const kind = e.text_of("type")
+	if kind == "card_error" {
+		return builtin_error("CardError", BAD_REQUEST_ERROR, false, false)
+	}
+	if kind == "idempotency_error" {
+		return builtin_error("IdempotencyError", CONFLICT_ERROR, false, false)
+	}
+	if kind == "invalid_request_error" {
+		return builtin_error("InvalidRequestError", BAD_REQUEST_ERROR, false, false)
+	}
+	if kind == "api_error" {
+		return builtin_error("ApiError", SERVER_ERROR | RETRYABLE_ERROR, true, false)
+	}
+	if info.status == 402 {
+		return builtin_error("PaymentError", BAD_REQUEST_ERROR, false, false)
+	}
+	if info.status == 424 {
+		return builtin_error("ExternalDependencyFailed", SERVER_ERROR | RETRYABLE_ERROR, true, false)
+	}
+	return ApiError()
+}
+
+/** The provider's unknown error: may retag `e` (which has the unknown tag). **/
+pub func glue_unknown = (ref Client c, ref FailureInfo info, ref ApiError e) {
+	if c.config.glue == "mailchimp" {
+		if mailchimp_problem(info.body).length > 0 {
+			e.tag = "MailchimpApiError".copy()
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------
+// Successful answers (Distilled's `classify_success` and `transform_response` hooks)
+// ---------------------------------------------------------------------------------------
+
+/**
+ * An error for a 2xx answer the provider reads as a failure, or null. An error tagged
+ * `READ_AS_FAILURE` means "decode it as an error response".
+ **/
+pub func glue_success = (ref Client c, ref Value body, int status, out ApiError?) {
+	const glue = c.config.glue.copy()
+	if glue == "zerossl" {
+		if body.is_object() && body.has("success") {
+			const ok = body.field("success")
+			if (ok.is_bool() && !ok.as_bool()) || (ok.is_number() && ok.text == "0") {
+				return make_error(READ_AS_FAILURE, 0, "")
+			}
+		}
+		return null
+	}
+	if glue == "technitium" {
+		// The helper answers an empty tag for "no error": forwarding a null nullable from
+		// `return helper()` came back non-null on aarch64 (FOLLOWUP.md).
+		const e = technitium_success(ref body, status)
+		if e.tag.length == 0 {
+			return null
+		}
+		return e.deep_copy()
+	}
+	return null
+}
+
+// An empty tag when the answer is a success.
+func technitium_success = (ref Value body, int status, out ApiError) {
+	var tag = "".copy()
+	var categories = 0
+	var message = "".copy()
+	if !body.is_object() {
+		tag = "UnknownTechnitiumError".copy()
+		message = "Response is not a JSON object".copy()
+	}
+	const st = body.text_of("status")
+	const said = body.text_of("errorMessage")
+	if body.is_object() && st != "ok" {
+		tag = "UnknownTechnitiumError".copy()
+		message = "Unknown status " + body.field("status").encode()
+		if st == "error" {
+			tag = "TechnitiumError".copy()
+			categories = BAD_REQUEST_ERROR
+			message = said.copy()
+		}
+		if st == "error" && said == "Access was denied." {
+			tag = "Forbidden".copy()
+			categories = AUTH_ERROR
+		}
+		if st == "invalid-token" {
+			tag = "Unauthorized".copy()
+			categories = AUTH_ERROR
+			message = said.copy()
+		}
+		if st == "2fa-required" {
+			tag = "TwoFactorAuthRequired".copy()
+			categories = AUTH_ERROR
+			message = said.copy()
+		}
+	}
+	return make_error(tag, categories, message)
+}
+
+/** The provider's rewrite of a decoded 2xx body. **/
+// Returns the new body rather than assigning to a `ref Value` parameter from one of its
+// own fields, which crashes on aarch64 (FOLLOWUP.md).
+pub func glue_transform = (ref Client c, ref Operation op, Value body, out Value) {
+	const glue = c.config.glue.copy()
+	if glue == "hydradb" && body.is_object() && body.kind_of("success") == JsonKind.bool && body.has("data") {
+		var only_envelope = true
+		var i = 0
+		while i < body.length(); i += 1 {
+			const k = body.key_at(i)
+			if k != "success" && k != "data" && k != "error" && k != "meta" {
+				only_envelope = false
+			}
+		}
+		if only_envelope {
+			return body.field("data")
+		}
+		return body.deep_copy()
+	}
+	if glue == "zerossl" && body.is_object() && body.kind_of("success") == JsonKind.number {
+		var copy = body.deep_copy()
+		copy.set("success", Value.bool(body.field("success").text == "1"))
+		return copy
+	}
+	if glue == "technitium" && body.is_object() && body.text_of("status") == "ok" {
+		if body.has("response") {
+			return body.field("response")
+		}
+		var copy = body.deep_copy()
+		copy.remove("status")
+		copy.remove("server")
+		copy.remove("errorMessage")
+		copy.remove("stackTrace")
+		copy.remove("innerErrorMessage")
+		return copy
+	}
+	return body.deep_copy()
+}
+
+/** The provider's rewrite of an input before it is encoded. **/
+pub func glue_input = (ref Client c, ref Operation op, ref Value input) {
+	if c.config.glue == "proxmox" && input.is_object() {
+		// Proxmox reads booleans as 0/1.
+		var i = 0
+		while i < input.length(); i += 1 {
+			const v = input.at(i)
+			if v.is_bool() {
+				var n = 0
+				if v.as_bool() {
+					n = 1
+				}
+				input.set(input.key_at(i), Value.int(n))
+			}
+		}
+	}
+}

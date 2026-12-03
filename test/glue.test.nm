@@ -1,0 +1,218 @@
+import Distilled
+import System
+import System::Test
+
+func glued = (view string glue, out Client) {
+	var c = glued_base(glue, "https://api.example.com")
+	return c
+}
+
+func glued_base = (view string glue, view string base, out Client) {
+	var c = Client()
+	c.config.title = "Test"
+	c.config.glue = glue.to_string()
+	c.config.option("base_url", base, "", false, false)
+	c.config.unknown_tag = "UnknownTestError"
+	c.config.message_pointers.push("/message")
+	c.read_process_env = false
+	c.retry = RetryPolicy.none()
+	c.scripted = true
+	return c
+}
+
+func last_request = (out string) {
+	if scripted_requests.length == 0 {
+		return "".copy()
+	}
+	return scripted_requests.at_or_panic(scripted_requests.length - 1).copy()
+}
+
+func first_line = (view string s, out string) {
+	const t = s.to_string()
+	const nl = t.index_of("\n")
+	if nl < 0 {
+		return t
+	}
+	return t.substring(0, nl)
+}
+
+func call_text = (ref Client c, mv Operation op, ref Value input, out string) {
+	return match c.call(ref input, mv op) {
+		case .ok(v) -> v.encode()
+		case .fail(e) -> match e {
+			case .failed(info) -> info.tag + " \{info.status}: " + info.message
+		}
+	}
+}
+
+pub func test_stripe_errors = (ref Tester t) {
+	var c = glued("stripe")
+	c.script.reply(402, "{\"error\":{\"type\":\"card_error\",\"message\":\"Your card was declined.\",\"code\":\"card_declined\"}}")
+	c.script.reply(400, "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"No such customer\"}}")
+	c.script.reply(404, "not json")
+	var input = Value.object()
+	t.expect(call_text(ref c, Operation("Get", "GET", "/v1/x"), ref input) == "CardError 402: Your card was declined.", "card_error")
+	t.expect(call_text(ref c, Operation("Get", "GET", "/v1/x"), ref input) == "InvalidRequestError 400: No such customer", "invalid_request_error")
+	t.expect(call_text(ref c, Operation("Get", "GET", "/v1/x"), ref input) == "UnknownStripeError 404: HTTP 404", "unknown")
+}
+
+pub func test_technitium_success = (ref Tester t) {
+	var c = glued("technitium")
+	c.script.reply(200, "{\"status\":\"ok\",\"response\":{\"zones\":[]}}")
+	c.script.reply(200, "{\"status\":\"invalid-token\",\"errorMessage\":\"Invalid token.\"}")
+	c.script.reply(200, "{\"status\":\"ok\",\"server\":\"dns1\",\"version\":\"13\"}")
+	var input = Value.object()
+	const ok = call_text(ref c, Operation("List", "GET", "/api/zones/list"), ref input)
+	t.expect(ok == "{\"zones\":[]}", ok)
+	const bad = call_text(ref c, Operation("List", "GET", "/api/zones/list"), ref input)
+	t.expect(bad == "Unauthorized 200: Invalid token.", bad)
+	const bare = call_text(ref c, Operation("Info", "GET", "/api/info"), ref input)
+	t.expect(bare == "{\"version\":\"13\"}", bare)
+}
+
+pub func test_zerossl_success_flag = (ref Tester t) {
+	var c = glued("zerossl")
+	c.script.reply(200, "{\"success\":0,\"error\":{\"code\":2800,\"type\":\"invalid_api_key\"},\"message\":\"bad key\"}")
+	c.script.reply(200, "{\"success\":1,\"id\":\"c1\"}")
+	var input = Value.object()
+	const bad = call_text(ref c, Operation("Get", "GET", "/certificates"), ref input)
+	t.expect(bad == "UnknownTestError 200: bad key", bad)
+	const ok = call_text(ref c, Operation("Get", "GET", "/certificates"), ref input)
+	t.expect(ok == "{\"success\":true,\"id\":\"c1\"}", ok)
+}
+
+pub func test_proxmox = (ref Tester t) {
+	var c = glued_base("proxmox", "{endpoint}")
+	c.config.option("endpoint", "", "", false, false)
+	var input = Value.object()
+	input.set("node", Value.str("pve"))
+	input.set("force", Value.bool(true))
+	var op = Operation("Stop", "POST", "/nodes/{node}/stop")
+	op.member("node", "node", Bind.label, true, false)
+	op.member("force", "force", Bind.body, false, false)
+	c.set("endpoint", "http://pve.example.com:8006")
+	const insecure = call_text(ref c, op.deep_copy(), ref input)
+	t.expect(insecure == "ConfigError 0: Proxmox endpoint must be an HTTPS URL without credentials, query or fragment", insecure)
+	c.set("endpoint", "https://PVE.example.com:8006/")
+	c.script.reply(400, "{\"message\":\"Parameter verification failed.\",\"errors\":{\"vmid\":\"required\",\"force\":\"bad\"}}")
+	const got = call_text(ref c, mv op, ref input)
+	t.expect(got == "BadRequest 400: Parameter verification failed.\nforce: bad\nvmid: required", got)
+	const req = last_request()
+	t.expect(first_line(req) == "POST https://pve.example.com:8006/api2/json/nodes/pve/stop", first_line(req))
+	t.expect(req.ends_with("{\"force\":1}"), "booleans as 0/1")
+	t.expect(input.field("force").is_bool(), "the caller's input is unchanged")
+}
+
+pub func test_settings_hooks = (ref Tester t) {
+	var c = glued("chronosphere")
+	c.set("base_url", "acme")
+	t.expect((c.get("base_url") ?? "".copy()) == "https://acme.chronosphere.io", "chronosphere tenant")
+	var r = glued("rivet")
+	r.config.option("endpoint", "", "", false, false)
+	r.config.option("token", "", "", false, true)
+	r.set("endpoint", "https://ns:sk%2Fabc@api.rivet.dev/")
+	t.expect((r.get("token") ?? "".copy()) == "sk/abc", "token from userinfo")
+	t.expect((r.get("endpoint") ?? "".copy()) == "https://api.rivet.dev", "endpoint without userinfo")
+	var m = glued_base("mailchimp", "https://{server_prefix}.api.mailchimp.com/3.0")
+	m.config.option("api_key", "", "", true, true)
+	m.config.option("server_prefix", "", "", false, false)
+	m.set("api_key", "abc123-US21")
+	t.expect((m.get("server_prefix") ?? "".copy()) == "us21", "data centre from the key")
+}
+
+pub func test_base_url_hooks = (ref Tester t) {
+	var c = glued("iceberg")
+	c.config.option("uri", "", "", false, false)
+	c.config.option("prefix", "", "", false, false)
+	var input = Value.object()
+	const missing = call_text(ref c, Operation("Config", "GET", "/config"), ref input)
+	t.expect(missing == "ConfigError 0: Iceberg: option uri is required: pass uri = ... or set ICEBERG_CATALOG_URI", missing)
+	c.set("uri", "https://catalog.example.com/")
+	c.set("prefix", "/wh/")
+	c.script.reply(200, "{}")
+	c.script.reply(200, "{}")
+	const cfg = call_text(ref c, Operation("Config", "GET", "/config"), ref input)
+	t.expect(first_line(last_request()) == "GET https://catalog.example.com/v1/config", first_line(last_request()))
+	const ns = call_text(ref c, Operation("List", "GET", "/namespaces"), ref input)
+	t.expect(first_line(last_request()) == "GET https://catalog.example.com/v1/wh/namespaces", first_line(last_request()))
+	var s = glued_base("stackit", "")
+	s.config.option("region", "eu01", "", false, false)
+	var op = Operation("List", "GET", "/v1/projects")
+	op.base_url = "https://dns.api.stackit.cloud".copy()
+	s.script.reply(200, "{}")
+	const got = call_text(ref s, mv op, ref input)
+	t.expect(first_line(last_request()) == "GET https://dns.api.eu01.stackit.cloud/v1/projects", first_line(last_request()))
+}
+
+pub func test_github_glue = (ref Tester t) {
+	var c = glued("github")
+	c.script.reply_with(403, "{\"message\":\"API rate limit exceeded\"}", "x-ratelimit-remaining", "0")
+	var input = Value.object()
+	const got = match c.call(ref input, Operation("Get", "GET", "/user")) {
+		case .ok(v) -> "ok".copy()
+		case .fail(e) -> match e {
+			case .failed(info) -> info.tag + " \{info.retry_after_ms}"
+		}
+	}
+	t.expect(got == "TooManyRequests 60000", got)
+}
+
+pub func test_oauth = (ref Tester t) {
+	var c = glued("")
+	c.config.option("client_id", "", "", false, false)
+	c.config.option("client_secret", "", "", false, true)
+	c.config.option("access_token", "", "", false, true)
+	c.config.headers.add("Authorization", "Bearer {access_token}")
+	c.config.oauth.token_url = "{base_url}/oauth/token".copy()
+	c.config.oauth.required = true
+	var input = Value.object()
+	const missing = call_text(ref c, Operation("Get", "GET", "/x"), ref input)
+	t.expect(missing == "ConfigError 0: Test: set access_token, or client_id and client_secret", missing)
+	c.set("client_id", "id")
+	c.set("client_secret", "shh")
+	c.script.reply(200, "{\"access_token\":\"tok1\",\"expires_in\":3600}")
+	c.script.reply(200, "{\"a\":1}")
+	c.script.reply(200, "{\"a\":2}")
+	const first = call_text(ref c, Operation("Get", "GET", "/x"), ref input)
+	t.expect(first == "{\"a\":1}", first)
+	const exchange = scripted_requests.at_or_panic(scripted_requests.length - 2).copy()
+	t.expect(first_line(exchange) == "POST https://api.example.com/oauth/token", first_line(exchange))
+	t.expect(exchange.contains("authorization: Basic aWQ6c2ho\n"), "basic client credentials")
+	t.expect(exchange.ends_with("grant_type=client_credentials"), "form body")
+	t.expect(last_request().contains("authorization: Bearer tok1\n"), "token used")
+	const second = call_text(ref c, Operation("Get", "GET", "/x"), ref input)
+	t.expect(last_request().contains("authorization: Bearer tok1\n"), "token reused without a second exchange")
+	t.expect(second == "{\"a\":2}", second)
+}
+
+pub func test_form_and_multipart = (ref Tester t) {
+	var c = glued("")
+	var op = Operation("Create", "POST", "/v1/customers")
+	op.member("email", "email", Bind.body, false, false)
+	op.member("metadata", "metadata", Bind.body, false, false)
+	op.content_type = "form-urlencoded".copy()
+	var input = Value.object()
+	input.set("email", Value.str("a+b@example.com"))
+	var meta = Value.object()
+	meta.set("plan", Value.str("pro"))
+	input.set("metadata", mv meta)
+	c.script.reply(200, "{}")
+	const got = call_text(ref c, op.deep_copy(), ref input)
+	const req = last_request()
+	t.expect(req.contains("content-type: application/x-www-form-urlencoded\n"), "form content type")
+	t.expect(req.ends_with("email=a%2Bb%40example.com&metadata%5Bplan%5D=pro"), req)
+	op.content_type = "multipart".copy()
+	c.script.reply(200, "{}")
+	const got2 = call_text(ref c, mv op, ref input)
+	const mp = last_request()
+	t.expect(mp.contains("content-type: multipart/form-data; boundary=distilled-nomen-"), "multipart content type")
+	t.expect(mp.contains("Content-Disposition: form-data; name=\"email\"\r\n\r\na+b@example.com\r\n"), "multipart field")
+}
+
+pub func test_stripe_server_error = (ref Tester t) {
+	var c = glued("stripe")
+	c.script.reply(503, "upstream down")
+	var input = Value.object()
+	const got = call_text(ref c, Operation("Get", "GET", "/v1/x"), ref input)
+	t.expect(got == "ServiceUnavailable 503: HTTP 503", got)
+}

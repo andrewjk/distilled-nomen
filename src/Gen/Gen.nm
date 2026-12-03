@@ -365,6 +365,48 @@ func emit_option_extras = (view string name, Value o, ref StringBuilder c) {
 	}
 }
 
+// OAuth 2.0 client credentials.
+func emit_oauth = (Value o, ref StringBuilder c) {
+	if !o.is_object() || o.kind_of("token_url") != JsonKind.string {
+		return
+	}
+	c.append_string_view("\tc.config.oauth.token_url = \{nomen_quote(o.text_of("token_url"))}\n")
+	const names = ["client_id", "client_secret", "into", "scope", "label"]
+	var i = 0
+	while i < names.length; i += 1 {
+		const key = names.at_or_panic(i).copy()
+		if o.kind_of(key) == JsonKind.string {
+			c.append_string_view("\tc.config.oauth.\{key} = \{nomen_quote(o.text_of(key))}\n")
+		}
+	}
+	if o.text_of("auth") == "form" {
+		c.append_string_view("\tc.config.oauth.auth_form = true\n")
+	}
+	if o.text_of("reuse") == "half" {
+		c.append_string_view("\tc.config.oauth.reuse_half = true\n")
+	}
+	if o.get_bool("required") ?? false {
+		c.append_string_view("\tc.config.oauth.required = true\n")
+	}
+	if o.get_bool("exclusive") ?? false {
+		c.append_string_view("\tc.config.oauth.exclusive = true\n")
+	}
+	const ttl = o.get_int("default_ttl_s") ?? 0
+	if ttl > 0 {
+		c.append_string_view("\tc.config.oauth.default_ttl_s = \{ttl}\n")
+	}
+	const window = o.get_int("refresh_window_s") ?? 0
+	if window > 0 {
+		c.append_string_view("\tc.config.oauth.refresh_window_s = \{window}\n")
+	}
+	const extra = o.field("extra")
+	i = 0
+	while i < extra.length(); i += 1 {
+		c.append_string_view("\tc.config.oauth.extra_fields.push(\{nomen_quote(extra.key_at(i))})\n")
+		c.append_string_view("\tc.config.oauth.extra_options.push(\{nomen_quote(extra.at(i).as_string())})\n")
+	}
+}
+
 // Auth prefix, base-URL rules, require_one_of and response transforms.
 func emit_provider_extras = (Value provider, ref StringBuilder c) {
 	const auth = provider.field("auth")
@@ -380,6 +422,10 @@ func emit_provider_extras = (Value provider, ref StringBuilder c) {
 		c.append_string_view("\tc.config.base_origin_label = \{nomen_quote(origin.text_of("label"))}\n")
 		c.append_string_view("\tc.config.base_origin_example = \{nomen_quote(origin.text_of("example"))}\n")
 	}
+	if origin.is_object() && (origin.get_bool("bare_host") ?? false) {
+		c.append_string_view("\tc.config.base_origin_bare_host = true\n")
+	}
+	emit_oauth(provider.field("oauth"), ref c)
 	const one_of = provider.field("require_one_of")
 	var i = 0
 	while i < one_of.length(); i += 1 {
@@ -559,6 +605,19 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		var f = StringBuilder()
 		f.append_string_view("func \{fname} = (out Operation) {\n")
 		f.append_string_view("\tvar op = Operation(\{nomen_quote(op_name)}, \{nomen_quote(http.text_of("method"))}, \{nomen_quote(http.text_of("uri"))})\n")
+		// Distilled's extensions to the http trait.
+		if http.kind_of("server") == JsonKind.string {
+			f.append_string_view("\top.server = \{nomen_quote(http.text_of("server"))}\n")
+		}
+		if http.kind_of("baseUrl") == JsonKind.string {
+			f.append_string_view("\top.base_url = \{nomen_quote(http.text_of("baseUrl"))}\n")
+		}
+		if http.kind_of("accept") == JsonKind.string {
+			f.append_string_view("\top.accept = \{nomen_quote(http.text_of("accept"))}\n")
+		}
+		if http.kind_of("contentType") == JsonKind.string {
+			f.append_string_view("\top.content_type = \{nomen_quote(http.text_of("contentType"))}\n")
+		}
 		if list_has(provider.field("public_operations"), op_name) {
 			f.append_string_view("\top.anonymous = true\n")
 		}
@@ -838,9 +897,11 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		c.append_string_view("\tc.config.user_agent_option = \"user_agent\"\n")
 		readme_options.append_string_view("| `user_agent` | \{ua_env} | default `\{ua.text_of("default")}` |\n")
 	}
-	const glue = provider.text_of("glue")
-	if glue == "glue/github.lua" {
-		c.append_string_view("\tc.config.github_rate_limit = true\n")
+	// `glue/github.lua` -> "github": the hooks in Distilled/Glue.nm.
+	var glue = provider.text_of("glue")
+	if glue.starts_with("glue/") && glue.ends_with(".lua") {
+		glue = glue.substring(5, glue.length - 4)
+		c.append_string_view("\tc.config.glue = \{nomen_quote(glue)}\n")
 	}
 	c.append_string_view("\treturn c\n}\n")
 
