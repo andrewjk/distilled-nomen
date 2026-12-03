@@ -4,6 +4,7 @@ import System
 import System::Test
 import Distilled
 import Distilled::Datadog::V1
+import Distilled::Discord
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -45,4 +46,18 @@ pub func test_smoke_datadog = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.datadoghq.com/", first_line(req))
 	t.expect(req.contains("dd-api-key: test_api_key\n"), "auth")
+}
+
+pub func test_smoke_discord = (ref Tester t) {
+	var c = Discord()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_gateway(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://discord.com/api/v10/gateway", first_line(req))
 }
