@@ -14,6 +14,7 @@ import Distilled::Celld::Node
 import Distilled::Chronosphere
 import Distilled::Clerk::Clerk
 import Distilled::ClickHouseCloud::ApiKeys
+import Distilled::Convex::Deployment
 import Distilled::Coolify
 import Distilled::Customerio
 
@@ -210,6 +211,22 @@ pub func test_smoke_clickhousecloud = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.clickhouse.cloud/v1/organizations/l1/keys", first_line(req))
 	t.expect(req.contains("authorization: Basic dGVzdF9rZXlfaWQ6dGVzdF9rZXlfc2VjcmV0\n"), "auth")
+}
+
+pub func test_smoke_convex = (ref Tester t) {
+	var c = ConvexDeployment()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("access_token", "test_access_token")
+	c.set("deployment_url", "smoke")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_integrations(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET smoke/api/v1/integrations", first_line(req))
+	t.expect(req.contains("authorization: test_access_token\n"), "auth")
 }
 
 pub func test_smoke_coolify = (ref Tester t) {
