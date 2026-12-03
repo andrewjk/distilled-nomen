@@ -7,6 +7,7 @@ import Distilled::NetBird
 import Distilled::Notion::AgentSkills
 import Distilled::Npm::Access
 import Distilled::Okta
+import Distilled::OpenSearch
 import Distilled::Opencode
 
 func last_request = (out string) {
@@ -93,6 +94,20 @@ pub func test_smoke_okta = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://smoke.test/api/v1/org", first_line(req))
+}
+
+pub func test_smoke_opensearch = (ref Tester t) {
+	var c = OpenSearch()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.info(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET http://localhost:9200/", first_line(req))
 }
 
 pub func test_smoke_opencode = (ref Tester t) {
