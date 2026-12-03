@@ -11,6 +11,7 @@ import Distilled::Forgejo::Activitypub
 import Distilled::Grafana
 import Distilled::GrowthBook
 import Distilled::Gusto
+import Distilled::Hetzner::Actions
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -158,4 +159,20 @@ pub func test_smoke_gusto = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.gusto.com/v1/events", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_hetzner = (ref Tester t) {
+	var c = HetznerActions()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	input.set("id", Value.str("l1"))
+	const got = outcome(c.get_action(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.hetzner.cloud/v1/actions/l1", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
