@@ -101,6 +101,12 @@ pub mv struct ProviderConfig {
 	pub var strip_nulls = false
 	/** Nested query values as `a[b]=1` (Stripe's `query_style = "brackets"`), else dotted. **/
 	pub var query_brackets = false
+	/** AWS (SigV4): `restJson1`, `awsJson1_0` or `awsJson1_1`; the signing name; the
+	 * endpoint prefix (`https://<prefix>.<region>.amazonaws.com`); awsJson's target prefix. **/
+	pub mv aws_protocol = ""
+	pub mv aws_signing_name = ""
+	pub mv aws_endpoint_prefix = ""
+	pub mv aws_target_prefix = ""
 	/** GraphQL providers: the endpoint path, its Accept header, the options that carry
 	 * credentials (one must be set, else `graphql_missing`) and the errors matched by
 	 * `errors[0].extensions.code` (and message). **/
@@ -854,6 +860,11 @@ pub mv struct Client {
 		var glued = false
 		if self.config.glue.length > 0 {
 			glue_envelope(ref self, ref info)
+		}
+		// Cloudflare: the operation's typed errors come before the global codes.
+		const typed_glue = self.config.glue == "cloudflare" || self.config.glue == "tencentcloud"
+		const typed_first = typed_glue && match_declared(ref op.errors, ref info) != null
+		if self.config.glue.length > 0 && !typed_first {
 			const classified = glue_classify(ref self, ref info)
 			if classified != null {
 				e = classified.deep_copy()
@@ -1045,6 +1056,12 @@ pub mv struct Client {
 			}
 		}
 		var req = self.encode(ref op, ref local)!
+		if self.config.glue.length > 0 {
+			const unsigned = glue_sign(ref self, ref op, ref req)
+			if unsigned.tag.length > 0 {
+				return .failed(unsigned.deep_copy())
+			}
+		}
 		const started = Time.now_ms()
 		var attempt = 0
 		while true {
@@ -1108,6 +1125,22 @@ pub mv struct Client {
 		var input = pages.input.deep_copy()
 		var op = pages.op.deep_copy()
 		const page = self.call(ref input, mv op)!
+		if pages.op.pagination.page_mode {
+			const token = pages.op.pagination.input_token.copy()
+			var current = input.get_int(token) ?? 1
+			if current < 1 {
+				current = 1
+			}
+			const list = page.path(pages.op.pagination.items) ?? Value.array()
+			const total = page.path("result_info.total_pages") ?? Value()
+			const last = total.is_number() && current >= total.as_int()
+			if list.length() == 0 || last {
+				pages.done = true
+			} else {
+				pages.input.set(token, Value.int(current + 1))
+			}
+			return page
+		}
 		const next = page.path_text(pages.op.pagination.output_token)
 		var seen = false
 		var i = 0
