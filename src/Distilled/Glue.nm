@@ -421,6 +421,10 @@ pub func glue_envelope = (ref Client c, ref FailureInfo info) {
 	if !info.body.is_object() {
 		return
 	}
+	if glue == "scaleway" {
+		scaleway_envelope(ref info)
+		return
+	}
 	if glue == "celld" {
 		const e = info.body.field("error")
 		const ok = info.body.get_bool("ok") ?? true
@@ -629,6 +633,13 @@ pub func glue_classify = (ref Client c, ref FailureInfo info, out ApiError?) {
 		}
 		return null
 	}
+	if glue == "scaleway" {
+		const e = scaleway_classify(ref info)
+		if e.tag.length == 0 {
+			return null
+		}
+		return e.deep_copy()
+	}
 	if glue == "stripe" {
 		const e = stripe_classify(ref info)
 		if e.tag.length == 0 {
@@ -637,6 +648,123 @@ pub func glue_classify = (ref Client c, ref FailureInfo info, out ApiError?) {
 		return e.deep_copy()
 	}
 	return null
+}
+
+// Scaleway's failure message: message | help_message | type, plus each argument's help;
+// the code is the envelope's type.
+func scaleway_envelope = (ref FailureInfo info) {
+	const b = info.body.deep_copy()
+	if b.kind_of("type") == JsonKind.string {
+		info.code = b.text_of("type")
+	}
+	var base = "".copy()
+	if b.kind_of("type") == JsonKind.string {
+		base = b.text_of("type")
+	}
+	if b.kind_of("help_message") == JsonKind.string {
+		base = b.text_of("help_message")
+	}
+	if b.kind_of("message") == JsonKind.string {
+		base = b.text_of("message")
+	}
+	if base.length == 0 {
+		return
+	}
+	var help = "".copy()
+	const details = b.field("details")
+	if details.is_array() {
+		var i = 0
+		while i < details.length(); i += 1 {
+			const d = details.at(i)
+			if d.is_object() && d.kind_of("argument_name") == JsonKind.string {
+				var why = "invalid".copy()
+				if d.kind_of("reason") == JsonKind.string {
+					why = d.text_of("reason")
+				}
+				if d.kind_of("help_message") == JsonKind.string {
+					why = d.text_of("help_message")
+				}
+				if help.length > 0 {
+					help = help + "; "
+				}
+				help = help + d.text_of("argument_name") + ": " + why
+			}
+		}
+	}
+	if help.length > 0 {
+		base = base + " (" + help + ")"
+	}
+	info.message = base.copy()
+}
+
+// Scaleway's classes by the envelope's type (an empty tag: the status decides).
+func scaleway_classify = (ref FailureInfo info, out ApiError) {
+	const b = info.body.deep_copy()
+	if b.kind_of("type") != JsonKind.string {
+		return ApiError()
+	}
+	const kind = b.text_of("type")
+	if kind == "invalid_arguments" {
+		return builtin_error("InvalidArgumentsError", BAD_REQUEST_ERROR, false, false)
+	}
+	if kind == "denied_authentication" {
+		return builtin_error("DeniedAuthenticationError", AUTH_ERROR, false, false)
+	}
+	if kind == "permissions_denied" {
+		return builtin_error("PermissionsDeniedError", AUTH_ERROR, false, false)
+	}
+	if kind == "quotas_exceeded" || kind == "out_of_stock" {
+		var tag = "QuotasExceededError".copy()
+		if kind == "out_of_stock" {
+			tag = "OutOfStockError".copy()
+		}
+		return builtin_error(tag, QUOTA_ERROR, false, false)
+	}
+	if kind == "not_found" {
+		return builtin_error("ResourceNotFoundError", NOT_FOUND_ERROR, false, false)
+	}
+	if kind == "expired" {
+		return builtin_error("ResourceExpiredError", NOT_FOUND_ERROR, false, false)
+	}
+	if kind == "locked" {
+		return builtin_error("ResourceLockedError", LOCKED_ERROR, false, false)
+	}
+	if kind == "transient_state" {
+		return builtin_error("TransientStateError", CONFLICT_ERROR | RETRYABLE_ERROR, true, false)
+	}
+	if kind == "already_exists" {
+		return builtin_error("AlreadyExistsError", ALREADY_EXISTS_ERROR, false, false)
+	}
+	if kind == "precondition_failed" {
+		return builtin_error("PreconditionFailedError", CONFLICT_ERROR, false, false)
+	}
+	if kind == "too_many_requests" {
+		var e = builtin_error("TooManyRequests", THROTTLING_ERROR, true, true)
+		e.retry_after_ms = info.retry_after_ms
+		const reset = b.get_int("reset_seconds") ?? -1
+		if e.retry_after_ms <= 0 && reset >= 0 {
+			e.retry_after_ms = reset * 1000
+		}
+		return e
+	}
+	if kind == "unknown_resource" {
+		// Legacy Instance v1: `"<uuid>" not found` / `Security group '<uuid>' not found`.
+		const text = b.text_of("message")
+		if info.status == 404 || text.ends_with(" not found") {
+			return builtin_error("ResourceNotFoundError", NOT_FOUND_ERROR, false, false)
+		}
+		return ApiError()
+	}
+	if kind == "invalid_request_error" {
+		const text = b.text_of("message").to_lowercase()
+		if text.contains("quota exceeded for this resource") {
+			return builtin_error("QuotasExceededError", QUOTA_ERROR, false, false)
+		}
+		if b.field("fields").is_object() && b.field("fields").length() > 0 {
+			return builtin_error("InvalidArgumentsError", BAD_REQUEST_ERROR, false, false)
+		}
+	}
+	return ApiError()
 }
 
 // An empty tag to fall through (see glue_success on nullable returns).
@@ -754,6 +882,11 @@ func technitium_success = (ref Value body, int status, out ApiError) {
 // own fields, which crashes on aarch64 (FOLLOWUP.md).
 pub func glue_transform = (ref Client c, ref Operation op, Value body, out Value) {
 	const glue = c.config.glue.copy()
+	if glue == "scaleway" {
+		var stripped = body.deep_copy()
+		stripped.strip_nulls()
+		return stripped
+	}
 	if glue == "hydradb" && body.is_object() && body.kind_of("success") == JsonKind.bool && body.has("data") {
 		var only_envelope = true
 		var i = 0
@@ -790,6 +923,11 @@ pub func glue_transform = (ref Client c, ref Operation op, Value body, out Value
 
 /** The provider's rewrite of an input before it is encoded. **/
 pub func glue_input = (ref Client c, ref Operation op, ref Value input) {
+	if c.config.glue == "scaleway" && input.is_object() {
+		// A {region} / {zone} label the caller left out comes from the option.
+		scaleway_locality(ref c, ref op, ref input, "region")
+		scaleway_locality(ref c, ref op, ref input, "zone")
+	}
 	if c.config.glue == "proxmox" && input.is_object() {
 		// Proxmox reads booleans as 0/1.
 		var i = 0
@@ -802,6 +940,20 @@ pub func glue_input = (ref Client c, ref Operation op, ref Value input) {
 				}
 				input.set(input.key_at(i), Value.int(n))
 			}
+		}
+	}
+}
+
+func scaleway_locality = (ref Client c, ref Operation op, ref Value input, view string name) {
+	const key = name.to_string()
+	if !op.uri.contains("{" + key + "}") {
+		return
+	}
+	const missing = !input.has(key) || input.kind_of(key) == JsonKind.null || input.text_of(key).length == 0
+	if missing {
+		const v = c.get(key) ?? "".copy()
+		if v.length > 0 {
+			input.set(key, Value.str(v))
 		}
 	}
 }
