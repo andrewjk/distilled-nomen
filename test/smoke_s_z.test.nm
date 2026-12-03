@@ -4,6 +4,7 @@ import System
 import System::Test
 import Distilled
 import Distilled::S2::AccessTokens
+import Distilled::S3
 import Distilled::Scaleway::AccountContractV3
 import Distilled::Sentry
 import Distilled::SpacetimeDB
@@ -65,6 +66,20 @@ pub func test_smoke_s2 = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://a.s2.dev/v1/access-tokens", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
+}
+
+pub func test_smoke_s3 = (ref Tester t) {
+	var c = S3()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	input.set("Bucket", Value.str("l1"))
+	const got = outcome(c.list_objects(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://s3.amazonaws.com/l1", first_line(req))
 }
 
 pub func test_smoke_scaleway = (ref Tester t) {
