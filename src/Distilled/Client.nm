@@ -99,6 +99,8 @@ pub mv struct ProviderConfig {
 	pub mv oauth = OAuthConfig()
 	/** Response transforms: drop `null` members; return member `unwrap` of the body. **/
 	pub var strip_nulls = false
+	/** Nested query values as `a[b]=1` (Stripe's `query_style = "brackets"`), else dotted. **/
+	pub var query_brackets = false
 	pub mv unwrap = ""
 	pub var unwrap_skip_paginated = false
 
@@ -577,14 +579,7 @@ pub mv struct Client {
 					}
 				}
 				case .query {
-					if v.is_array() {
-						var j = 0
-						while j < v.length(); j += 1 {
-							query.add(wire, v.at(j).as_string())
-						}
-					} else {
-						query.add(wire, v.as_string())
-					}
+					add_query_value(ref query, wire, v, self.config.query_brackets)
 				}
 				case .query_params {
 					var j = 0

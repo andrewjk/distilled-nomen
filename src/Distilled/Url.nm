@@ -158,3 +158,37 @@ pub func multipart_encode = (Value v, view string boundary, out string) {
 	sb.append_string_view("--\r\n")
 	return sb.to_string()
 }
+
+/**
+ * Add query member `name` = `v`: scalars as `name=v`; lists repeat the key; objects go
+ * dotted (`name.key=v`), or with `brackets` as `name[key]=v` and lists as `name[0]=v`
+ * (Stripe). Nulls are left out.
+ **/
+pub func add_query_value = (ref Query q, view string name, Value v, bool brackets) {
+	if v.is_null() {
+		return
+	}
+	if v.is_object() {
+		var i = 0
+		while i < v.length(); i += 1 {
+			var key = name.to_string() + "." + v.key_at(i)
+			if brackets {
+				key = name.to_string() + "[" + v.key_at(i) + "]"
+			}
+			add_query_value(ref q, key, v.at(i), brackets)
+		}
+		return
+	}
+	if v.is_array() {
+		var i = 0
+		while i < v.length(); i += 1 {
+			if brackets {
+				add_query_value(ref q, name.to_string() + "[\{i}]", v.at(i), brackets)
+			} else {
+				add_query_value(ref q, name, v.at(i), brackets)
+			}
+		}
+		return
+	}
+	q.add(name, form_text(v))
+}

@@ -216,3 +216,27 @@ pub func test_stripe_server_error = (ref Tester t) {
 	const got = call_text(ref c, Operation("Get", "GET", "/v1/x"), ref input)
 	t.expect(got == "ServiceUnavailable 503: HTTP 503", got)
 }
+
+pub func test_query_styles = (ref Tester t) {
+	var c = glued("")
+	var input = Value.object()
+	var created = Value.object()
+	created.set("gte", Value.int(5))
+	input.set("created", mv created)
+	var expand = Value.array()
+	expand.push(Value.str("data.customer"))
+	input.set("expand", mv expand)
+	c.script.reply(200, "{}")
+	c.script.reply(200, "{}")
+	var op = Operation("List", "GET", "/v1/charges")
+	op.member("created", "created", Bind.query, false, false)
+	op.member("expand", "expand", Bind.query, false, false)
+	t.expect(call_text(ref c, mv op, ref input) == "{}", "dotted")
+	t.expect(first_line(last_request()) == "GET https://api.example.com/v1/charges?created.gte=5&expand=data.customer", first_line(last_request()))
+	c.config.query_brackets = true
+	var op2 = Operation("List", "GET", "/v1/charges")
+	op2.member("created", "created", Bind.query, false, false)
+	op2.member("expand", "expand", Bind.query, false, false)
+	t.expect(call_text(ref c, mv op2, ref input) == "{}", "brackets")
+	t.expect(first_line(last_request()) == "GET https://api.example.com/v1/charges?created%5Bgte%5D=5&expand%5B0%5D=data.customer", first_line(last_request()))
+}

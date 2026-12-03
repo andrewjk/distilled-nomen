@@ -487,6 +487,9 @@ func emit_provider_extras = (Value provider, ref StringBuilder c) {
 		c.append_string_view("\tc.config.base_origin_bare_host = true\n")
 	}
 	emit_oauth(provider.field("oauth"), ref c)
+	if provider.text_of("query_style") == "brackets" {
+		c.append_string_view("\tc.config.query_brackets = true\n")
+	}
 	const one_of = provider.field("require_one_of")
 	var i = 0
 	while i < one_of.length(); i += 1 {
