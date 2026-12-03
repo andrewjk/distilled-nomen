@@ -1,4 +1,6 @@
 import Distilled
+import Distilled::Linear
+import Distilled::Railway
 import System
 import System::Test
 
@@ -113,4 +115,35 @@ pub func test_graphql_pages = (ref Tester t) {
 	const got = outcome(c.collect(ref pages, 0))
 	t.expect(got == "[{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"c\"}]", got)
 	t.expect(last_request().contains("\"variables\":{\"after\":\"c2\"}"), last_request())
+}
+
+pub func test_linear_viewer = (ref Tester t) {
+	var api = Linear()
+	api.client.read_process_env = false
+	api.client.retry = RetryPolicy.none()
+	api.client.scripted = true
+	api.set("api_key", "lin_test")
+	api.client.script.reply(200, "{\"data\":{\"viewer\":{\"id\":\"u1\",\"name\":\"Ada\"}}}")
+	var input = Value.object()
+	const got = outcome(api.viewer(ref input))
+	t.expect(got == "{\"id\":\"u1\",\"name\":\"Ada\"}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "POST https://api.linear.app/graphql", first_line(req))
+	t.expect(req.contains("authorization: lin_test\n"), "api key header")
+	t.expect(req.contains("{\"query\":\"query { viewer {"), "document")
+}
+
+pub func test_railway_errors = (ref Tester t) {
+	var api = Railway()
+	api.client.read_process_env = false
+	api.client.retry = RetryPolicy.none()
+	api.client.scripted = true
+	var input = Value.object()
+	const missing = outcome(api.me(ref input))
+	t.expect(missing.contains("RAILWAY_API_TOKEN"), missing)
+	api.set("project_token", "p1")
+	api.client.script.reply(200, "{\"errors\":[{\"message\":\"Not Authorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}")
+	const got = outcome(api.me(ref input))
+	t.expect(got == "RailwayUnauthenticated 200: Not Authorized", got)
+	t.expect(last_request().contains("project-access-token: p1\n"), last_request())
 }

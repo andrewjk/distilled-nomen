@@ -32,5 +32,11 @@ for pkg in "$@"; do
 		cp "$f" "$out/"
 		count=$((count + 1))
 	done
+	# GraphQL providers (linear, railway, expo-eas): scripts/graphql_gen.py reads this.
+	for f in "$dir"/.generated-graphql/*.json; do
+		[ -e "$f" ] || continue
+		cp "$f" "$out/$(basename "$out").graphql.json"
+		count=$((count + 1))
+	done
 	echo "$pkg: $count model(s) -> ${out#$root/}"
 done

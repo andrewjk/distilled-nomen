@@ -19,6 +19,10 @@ for pkg in $pkgs; do
 	[ -f "$provider" ] || { echo "skip $pkg: no $provider"; continue; }
 	title=$(sed -n 's/^\t"title": "\(.*\)",*$/\1/p' "$provider" | head -1)
 	type=$(pascal "$title")
+	if grep -q '^	"graphql"' "$provider"; then
+		python3 scripts/graphql_gen.py "$pkg"
+		continue
+	fi
 	set -- models/"$pkg"/*.json
 	if [ $# -eq 1 ]; then
 		mkdir -p "src/Distilled/$type"
