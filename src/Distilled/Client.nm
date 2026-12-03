@@ -101,6 +101,14 @@ pub mv struct ProviderConfig {
 	pub var strip_nulls = false
 	/** Nested query values as `a[b]=1` (Stripe's `query_style = "brackets"`), else dotted. **/
 	pub var query_brackets = false
+	/** GraphQL providers: the endpoint path, its Accept header, the options that carry
+	 * credentials (one must be set, else `graphql_missing`) and the errors matched by
+	 * `errors[0].extensions.code` (and message). **/
+	pub mv graphql_path = ""
+	pub mv graphql_accept = ""
+	pub mv graphql_missing = ""
+	pub mv graphql_auth_options = List<string>()
+	pub mv graphql_errors = List<ErrorDef>()
 	pub mv unwrap = ""
 	pub var unwrap_skip_paginated = false
 
@@ -787,6 +795,12 @@ pub mv struct Client {
 				return Value.str(res.body)
 			}
 			var output = parsed.value.deep_copy()
+			if op.graphql.length > 0 {
+				if output.kind_of("errors") == JsonKind.array && output.field("errors").length() > 0 {
+					return .failed(self.failure(ref op, ref res))
+				}
+				output = graphql_data(output, op.graphql_path)
+			}
 			if self.config.glue.length > 0 {
 				const verdict = glue_success(ref self, ref output, res.status)
 				if verdict != null {
@@ -847,7 +861,10 @@ pub mv struct Client {
 				}
 			}
 		}
-		const declared = match_declared(ref op.errors, ref info)
+		var declared = match_declared(ref op.errors, ref info)
+		if declared == null && op.graphql.length > 0 {
+			declared = match_declared(ref self.config.graphql_errors, ref info)
+		}
 		// Independent ifs rather than a `switch`: assigning a local inside switch cases
 		// miscompiles on aarch64 (FOLLOWUP.md).
 		if !glued && declared != null {
@@ -876,6 +893,25 @@ pub mv struct Client {
 			e.retry_after_ms = info.retry_after_ms
 		}
 		return e
+	}
+
+	// A GraphQL provider's credentials: one of its auth options must be set.
+	func graphql_check = (ref self, out ApiError?) {
+		if self.config.graphql_auth_options.length == 0 {
+			return null
+		}
+		var i = 0
+		while i < self.config.graphql_auth_options.length; i += 1 {
+			const v = self.get(self.config.graphql_auth_options.at_or_panic(i)) ?? "".copy()
+			if v.trim().length > 0 {
+				return null
+			}
+		}
+		var message = self.config.graphql_missing.copy()
+		if message.length == 0 {
+			message = self.config.title + ": no credentials"
+		}
+		return config_error(self.config.graphql_auth_options.at_or_panic(0), message)
 	}
 
 	// One request over the scripted transport or a socket.
@@ -996,6 +1032,16 @@ pub mv struct Client {
 		if self.config.glue.length > 0 {
 			glue_input(ref self, ref op, ref local)
 		}
+		if op.graphql.length > 0 {
+			const missing = self.graphql_check()
+			if missing != null {
+				return .failed(missing.deep_copy())
+			}
+			local = graphql_body(ref op, local)
+			if op.accept.length == 0 {
+				op.accept = self.config.graphql_accept.copy()
+			}
+		}
 		var req = self.encode(ref op, ref local)!
 		const started = Time.now_ms()
 		var attempt = 0
@@ -1068,7 +1114,12 @@ pub mv struct Client {
 				seen = true
 			}
 		}
-		if next.length == 0 || seen {
+		var more = true
+		if pages.op.pagination.more.length > 0 {
+			const flag = page.path(pages.op.pagination.more) ?? Value()
+			more = flag.as_bool()
+		}
+		if next.length == 0 || seen || !more {
 			pages.done = true
 		} else {
 			pages.seen.push(next.copy())
@@ -1202,4 +1253,23 @@ pub func github_rate_limit_wait = (ref FailureInfo info, int now_ms, out int) {
 		return wait
 	}
 	return 60000
+}
+
+// The GraphQL request body for `op`: the input becomes its variables.
+func graphql_body = (ref Operation op, Value input, out Value) {
+	var body = Value.object()
+	body.set("query", Value.str(op.graphql))
+	if input.is_object() && input.length() > 0 {
+		body.set("variables", input.deep_copy())
+	}
+	return body
+}
+
+// `data` at dotted `path` of a GraphQL response ("": all of `data`; null when absent).
+func graphql_data = (Value response, view string path, out Value) {
+	const data = response.field("data")
+	if path.length == 0 {
+		return data
+	}
+	return data.path(path) ?? Value()
 }
