@@ -14,6 +14,7 @@ import Distilled::Turso
 import Distilled::Typesense
 import Distilled::Unkey
 import Distilled::Vanta::AuditorApi
+import Distilled::Vercel::AccessGroups
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -204,4 +205,19 @@ pub func test_smoke_vanta = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.vanta.com/audits", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_vercel = (ref Tester t) {
+	var c = VercelAccessGroups()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_access_groups(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.vercel.com/v1/access-groups", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
