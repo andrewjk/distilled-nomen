@@ -221,31 +221,92 @@ func is_sensitive = (Value shapes, Value member, out bool) {
 	return target_traits.has("smithy.api#sensitive")
 }
 
-// Dotted paths of sensitive members under the shape `id` (structures, lists of them).
-// No early returns and no reassigned string locals: both crashed here on aarch64.
-func sensitive_paths = (Value shapes, view string id, view string prefix, int depth, ref List<string> found) {
-	if depth <= 6 {
-		const shape = shapes.field(id)
-		const kind = shape.text_of("type")
-		if kind == "list" || kind == "set" {
-			const target = shape.field("member").text_of("target")
-			sensitive_paths(shapes, target, prefix, depth + 1, ref found)
-		}
-		if kind == "structure" {
-			sensitive_members(shapes, shape.field("members"), prefix, depth, ref found)
-		}
-	}
+// What the sensitive-path walk needs of each shape, built once per model: walking the
+// model's Values directly copied subtrees at every step and the copies were not freed
+// (hundreds of MB for a 1 MB model; FOLLOWUP.md).
+mv struct ShapeNode {
+	pub var list = false
+	pub var structure = false
+	pub var sensitive = false
+	pub mv names = List<string>()
+	pub mv targets = List<string>()
+	pub mv member_sensitive = List<bool>()
 }
 
-func sensitive_members = (Value shapes, Value members, view string prefix, int depth, ref List<string> found) {
+mv struct ShapeIndex {
+	pub mv ids = Map<string, int>()
+	pub mv nodes = List<ShapeNode>()
+}
+
+func build_shape_index = (Value shapes, out ShapeIndex) {
+	var ix = ShapeIndex()
 	var i = 0
-	while i < members.length(); i += 1 {
-		const member = members.at(i)
-		const path = join_path(prefix, wire_name(members.key_at(i), member))
-		if is_sensitive(shapes, member) {
-			found.push(path.copy())
-		} else {
-			sensitive_paths(shapes, member.text_of("target"), path, depth + 1, ref found)
+	while i < shapes.length(); i += 1 {
+		const shape = shapes.at(i)
+		const kind = shape.text_of("type")
+		var node = ShapeNode()
+		node.list = kind == "list" || kind == "set"
+		node.structure = kind == "structure"
+		node.sensitive = shape.field("traits").has("smithy.api#sensitive")
+		if node.list {
+			node.names.push("".copy())
+			node.targets.push(shape.field("member").text_of("target"))
+			node.member_sensitive.push(false)
+		}
+		const members = shape.field("members")
+		var k = 0
+		while node.structure && k < members.length(); k += 1 {
+			const member = members.at(k)
+			node.names.push(wire_name(members.key_at(k), member))
+			node.targets.push(member.text_of("target"))
+			node.member_sensitive.push(member.field("traits").has("smithy.api#sensitive"))
+		}
+		ix.ids.set(shapes.key_at(i), ix.nodes.length)
+		ix.nodes.push(mv node)
+	}
+	return ix
+}
+
+// Dotted paths of sensitive members under the shape `id` (structures, lists of them).
+// No early returns and no reassigned string locals: both crashed here on aarch64.
+func sensitive_paths = (ref ShapeIndex ix, view string id, view string prefix, int depth, ref List<string> found) {
+	const n = ix.ids.get_or(id.to_string(), -1)
+	if depth <= 6 && n >= 0 && n < ix.nodes.length {
+		var is_list = false
+		var names = List<string>()
+		var targets = List<string>()
+		var flags = List<bool>()
+		if n < ix.nodes.length {
+			ref node = ix.nodes.at(n)
+			is_list = node.list
+			var k = 0
+			while k < node.names.length; k += 1 {
+				names.push(node.names.at_or_panic(k).copy())
+				targets.push(node.targets.at_or_panic(k).copy())
+				flags.push(node.member_sensitive.at_or_panic(k))
+			}
+		}
+		var i = 0
+		while i < names.length; i += 1 {
+			const target = targets.at_or_panic(i).copy()
+			var path = prefix.to_string()
+			if !is_list {
+				path = join_path(prefix, names.at_or_panic(i))
+			}
+			const t = ix.ids.get_or(target.copy(), -1)
+			var sensitive = flags.at_or_panic(i)
+			if t >= 0 && t < ix.nodes.length {
+				ref tn = ix.nodes.at(t)
+				if tn.sensitive {
+					sensitive = true
+				}
+			}
+			if sensitive && !is_list {
+				found.push(path.copy())
+			}
+			if !sensitive {
+				sensitive_paths(ref ix, target, path, depth + 1, ref found)
+			}
 		}
 	}
 }
@@ -365,6 +426,48 @@ func emit_option_extras = (view string name, Value o, ref StringBuilder c) {
 	}
 }
 
+// OAuth 2.0 client credentials.
+func emit_oauth = (Value o, ref StringBuilder c) {
+	if !o.is_object() || o.kind_of("token_url") != JsonKind.string {
+		return
+	}
+	c.append_string_view("\tc.config.oauth.token_url = \{nomen_quote(o.text_of("token_url"))}\n")
+	const names = ["client_id", "client_secret", "into", "scope", "label"]
+	var i = 0
+	while i < names.length; i += 1 {
+		const key = names.at_or_panic(i).copy()
+		if o.kind_of(key) == JsonKind.string {
+			c.append_string_view("\tc.config.oauth.\{key} = \{nomen_quote(o.text_of(key))}\n")
+		}
+	}
+	if o.text_of("auth") == "form" {
+		c.append_string_view("\tc.config.oauth.auth_form = true\n")
+	}
+	if o.text_of("reuse") == "half" {
+		c.append_string_view("\tc.config.oauth.reuse_half = true\n")
+	}
+	if o.get_bool("required") ?? false {
+		c.append_string_view("\tc.config.oauth.required = true\n")
+	}
+	if o.get_bool("exclusive") ?? false {
+		c.append_string_view("\tc.config.oauth.exclusive = true\n")
+	}
+	const ttl = o.get_int("default_ttl_s") ?? 0
+	if ttl > 0 {
+		c.append_string_view("\tc.config.oauth.default_ttl_s = \{ttl}\n")
+	}
+	const window = o.get_int("refresh_window_s") ?? 0
+	if window > 0 {
+		c.append_string_view("\tc.config.oauth.refresh_window_s = \{window}\n")
+	}
+	const extra = o.field("extra")
+	i = 0
+	while i < extra.length(); i += 1 {
+		c.append_string_view("\tc.config.oauth.extra_fields.push(\{nomen_quote(extra.key_at(i))})\n")
+		c.append_string_view("\tc.config.oauth.extra_options.push(\{nomen_quote(extra.at(i).as_string())})\n")
+	}
+}
+
 // Auth prefix, base-URL rules, require_one_of and response transforms.
 func emit_provider_extras = (Value provider, ref StringBuilder c) {
 	const auth = provider.field("auth")
@@ -379,6 +482,13 @@ func emit_provider_extras = (Value provider, ref StringBuilder c) {
 	if origin.is_object() {
 		c.append_string_view("\tc.config.base_origin_label = \{nomen_quote(origin.text_of("label"))}\n")
 		c.append_string_view("\tc.config.base_origin_example = \{nomen_quote(origin.text_of("example"))}\n")
+	}
+	if origin.is_object() && (origin.get_bool("bare_host") ?? false) {
+		c.append_string_view("\tc.config.base_origin_bare_host = true\n")
+	}
+	emit_oauth(provider.field("oauth"), ref c)
+	if provider.text_of("query_style") == "brackets" {
+		c.append_string_view("\tc.config.query_brackets = true\n")
 	}
 	const one_of = provider.field("require_one_of")
 	var i = 0
@@ -476,6 +586,7 @@ func emit_matcher = (Value m, view string error_var, view string var_name, ref S
 pub func generate = (Value model, Value provider, view string type_name, out GenResult) {
 	var res = GenResult()
 	const shapes = model.field("shapes")
+	var shape_index = build_shape_index(shapes)
 	const tn = type_name.to_string()
 	const prefix = snake_case(tn)
 
@@ -559,6 +670,19 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		var f = StringBuilder()
 		f.append_string_view("func \{fname} = (out Operation) {\n")
 		f.append_string_view("\tvar op = Operation(\{nomen_quote(op_name)}, \{nomen_quote(http.text_of("method"))}, \{nomen_quote(http.text_of("uri"))})\n")
+		// Distilled's extensions to the http trait.
+		if http.kind_of("server") == JsonKind.string {
+			f.append_string_view("\top.server = \{nomen_quote(http.text_of("server"))}\n")
+		}
+		if http.kind_of("baseUrl") == JsonKind.string {
+			f.append_string_view("\top.base_url = \{nomen_quote(http.text_of("baseUrl"))}\n")
+		}
+		if http.kind_of("accept") == JsonKind.string {
+			f.append_string_view("\top.accept = \{nomen_quote(http.text_of("accept"))}\n")
+		}
+		if http.kind_of("contentType") == JsonKind.string {
+			f.append_string_view("\top.content_type = \{nomen_quote(http.text_of("contentType"))}\n")
+		}
 		if list_has(provider.field("public_operations"), op_name) {
 			f.append_string_view("\top.anonymous = true\n")
 		}
@@ -625,7 +749,7 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 				}
 			}
 			var found = List<string>()
-			sensitive_paths(shapes, sens_root, "", 0, ref found)
+			sensitive_paths(ref shape_index, sens_root, "", 0, ref found)
 			k = 0
 			while k < found.length; k += 1 {
 				f.append_string_view("\top.sensitive(\{nomen_quote(found.at_or_panic(k))})\n")
@@ -838,9 +962,11 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		c.append_string_view("\tc.config.user_agent_option = \"user_agent\"\n")
 		readme_options.append_string_view("| `user_agent` | \{ua_env} | default `\{ua.text_of("default")}` |\n")
 	}
-	const glue = provider.text_of("glue")
-	if glue == "glue/github.lua" {
-		c.append_string_view("\tc.config.github_rate_limit = true\n")
+	// `glue/github.lua` -> "github": the hooks in Distilled/Glue.nm.
+	var glue = provider.text_of("glue")
+	if glue.starts_with("glue/") && glue.ends_with(".lua") {
+		glue = glue.substring(5, glue.length - 4)
+		c.append_string_view("\tc.config.glue = \{nomen_quote(glue)}\n")
 	}
 	c.append_string_view("\treturn c\n}\n")
 

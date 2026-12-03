@@ -1588,6 +1588,7 @@ func anthropic_beta_organizations_op_create_organization_webhook_endpoint = (out
 
 func anthropic_beta_organizations_op_create_plugin = (out Operation) {
 	var op = Operation("CreatePlugin", "POST", "/v1/organizations/plugins")
+	op.content_type = "multipart"
 	op.member("anthropicBeta", "anthropic-beta", Bind.header, true, false)
 	op.member("files", "files[]", Bind.body, true, false)
 	op.member("marketplace_id", "marketplace_id", Bind.body, false, false)
@@ -1597,6 +1598,7 @@ func anthropic_beta_organizations_op_create_plugin = (out Operation) {
 
 func anthropic_beta_organizations_op_create_plugin_version = (out Operation) {
 	var op = Operation("CreatePluginVersion", "POST", "/v1/organizations/plugins/{plugin_id}/versions")
+	op.content_type = "multipart"
 	op.member("plugin_id", "plugin_id", Bind.label, true, false)
 	op.member("anthropicBeta", "anthropic-beta", Bind.header, true, false)
 	op.member("files", "files[]", Bind.body, true, false)
@@ -3094,6 +3096,7 @@ func anthropic_beta_organizations_op_validate_external_key = (out Operation) {
 
 func anthropic_beta_organizations_op_validate_plugin_marketplace_archive = (out Operation) {
 	var op = Operation("ValidatePluginMarketplaceArchive", "POST", "/v1/organizations/plugin_marketplaces/validate_archive")
+	op.content_type = "multipart"
 	op.member("anthropicBeta", "anthropic-beta", Bind.header, true, false)
 	op.member("archive", "archive", Bind.body, true, false)
 	return op

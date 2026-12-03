@@ -38,6 +38,34 @@ func write_file = (view string path, view string text, out bool) {
 	return ok
 }
 
+// `models/hetzner/cloud.json` -> "cloud".
+func model_name = (view string path, out string) {
+	var t = path.to_string()
+	var slash = -1
+	var i = 0
+	while i < t.length; i += 1 {
+		if t.char_code_at_or(i, 0) == 47 {
+			slash = i
+		}
+	}
+	t = t.substring(slash + 1, t.length)
+	if t.ends_with(".json") {
+		t = t.substring(0, t.length - 5)
+	}
+	return t
+}
+
+func list_contains = (Value list, view string name, out bool) {
+	var found = false
+	var i = 0
+	while list.is_array() && i < list.length(); i += 1 {
+		if list.at(i).as_string() == name {
+			found = true
+		}
+	}
+	return found
+}
+
 /**
  * The generator CLI: `nomen run -- <model.json> <provider.json> <TypeName> <out dir>`.
  **/
@@ -51,9 +79,28 @@ pub func main = (Init init) {
 	const type_name = init.args.at_or(3, "")
 	const out_dir = init.args.at_or(4, "")
 	const model = read_json(model_path)
-	const provider = read_json(provider_path)
+	var provider = read_json(provider_path)
 	if model.is_null() || provider.is_null() {
 		return
+	}
+	// A multi-model provider may override its spec per model (`models.override`, keyed by
+	// the model file's name) or skip models (`models.skip`).
+	const name = model_name(model_path)
+	const models = provider.field("models")
+	if list_contains(models.field("skip"), name) {
+		Console.write_line("skip \{type_name}: models.skip")
+		return
+	}
+	const over = models.field("override").field(name)
+	var k = 0
+	while over.is_object() && k < over.length(); k += 1 {
+		const key = over.key_at(k)
+		const v = over.at(k)
+		if v.is_bool() && !v.as_bool() {
+			provider.remove(key)
+		} else {
+			provider.set(key, v.deep_copy())
+		}
 	}
 	const res = generate(model, provider, type_name)
 	if !res.ok {

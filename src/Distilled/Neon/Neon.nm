@@ -1595,6 +1595,7 @@ func neon_op_create_project_branch_database = (out Operation) {
 
 func neon_op_create_project_branch_function_deployment = (out Operation) {
 	var op = Operation("CreateProjectBranchFunctionDeployment", "POST", "/projects/{project_id}/branches/{branch_id}/functions/{slug}/deployments")
+	op.content_type = "multipart"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("branch_id", "branch_id", Bind.label, true, false)
 	op.member("slug", "slug", Bind.label, true, false)

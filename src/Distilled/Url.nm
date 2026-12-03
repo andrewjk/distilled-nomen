@@ -76,3 +76,119 @@ pub func join_url = (view string base, view string path, out string) {
 	}
 	return b + "/" + p
 }
+
+/**
+ * An object as an `application/x-www-form-urlencoded` body; nested objects and arrays use
+ * brackets (`metadata[plan]=pro`, `items[0][price]=p1`), the form Stripe reads.
+ **/
+pub func form_encode = (Value v, out string) {
+	var parts = List<string>()
+	form_pairs(v, "", ref parts)
+	var sb = StringBuilder()
+	var i = 0
+	while i < parts.length; i += 1 {
+		if i > 0 {
+			sb.append('&')
+		}
+		sb.append_string_view(parts.at_or_panic(i))
+	}
+	return sb.to_string()
+}
+
+func form_pairs = (Value v, view string prefix, ref List<string> parts) {
+	if v.is_object() || v.is_array() {
+		var i = 0
+		while i < v.length(); i += 1 {
+			var key = "".copy()
+			if v.is_object() {
+				key = v.key_at(i)
+			} else {
+				key = "\{i}"
+			}
+			if prefix.length > 0 {
+				key = prefix.to_string() + "[" + key + "]"
+			}
+			form_pairs(v.at(i), key, ref parts)
+		}
+	} else {
+		if !v.is_null() {
+			parts.push(percent_encode(prefix, false) + "=" + percent_encode(form_text(v), false))
+		}
+	}
+}
+
+// A scalar's text in a form or multipart field.
+func form_text = (Value v, out string) {
+	if v.is_string() {
+		return v.as_string()
+	}
+	if v.is_bool() {
+		if v.as_bool() {
+			return "true".copy()
+		}
+		return "false".copy()
+	}
+	if v.is_number() {
+		return v.text.copy()
+	}
+	return v.encode()
+}
+
+/**
+ * An object as a `multipart/form-data` body with `boundary`: one part per member, strings
+ * as they are and anything else as JSON.
+ **/
+pub func multipart_encode = (Value v, view string boundary, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while v.is_object() && i < v.length(); i += 1 {
+		const item = v.at(i)
+		if !item.is_null() {
+			sb.append_string_view("--")
+			sb.append_string_view(boundary)
+			sb.append_string_view("\r\nContent-Disposition: form-data; name=\"")
+			sb.append_string_view(v.key_at(i))
+			sb.append_string_view("\"\r\n\r\n")
+			sb.append_string_view(form_text(item))
+			sb.append_string_view("\r\n")
+		}
+	}
+	sb.append_string_view("--")
+	sb.append_string_view(boundary)
+	sb.append_string_view("--\r\n")
+	return sb.to_string()
+}
+
+/**
+ * Add query member `name` = `v`: scalars as `name=v`; lists repeat the key; objects go
+ * dotted (`name.key=v`), or with `brackets` as `name[key]=v` and lists as `name[0]=v`
+ * (Stripe). Nulls are left out.
+ **/
+pub func add_query_value = (ref Query q, view string name, Value v, bool brackets) {
+	if v.is_null() {
+		return
+	}
+	if v.is_object() {
+		var i = 0
+		while i < v.length(); i += 1 {
+			var key = name.to_string() + "." + v.key_at(i)
+			if brackets {
+				key = name.to_string() + "[" + v.key_at(i) + "]"
+			}
+			add_query_value(ref q, key, v.at(i), brackets)
+		}
+		return
+	}
+	if v.is_array() {
+		var i = 0
+		while i < v.length(); i += 1 {
+			if brackets {
+				add_query_value(ref q, name.to_string() + "[\{i}]", v.at(i), brackets)
+			} else {
+				add_query_value(ref q, name, v.at(i), brackets)
+			}
+		}
+		return
+	}
+	q.add(name, form_text(v))
+}

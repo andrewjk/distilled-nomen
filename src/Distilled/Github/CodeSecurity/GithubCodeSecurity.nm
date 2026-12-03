@@ -185,7 +185,7 @@ func github_code_security_client = (out Client) {
 	c.config.map_status(410, "Gone")
 	c.config.option("user_agent", "distilled.cloud-github", "GITHUB_USER_AGENT", false, false)
 	c.config.user_agent_option = "user_agent"
-	c.config.github_rate_limit = true
+	c.config.glue = "github"
 	return c
 }
 
