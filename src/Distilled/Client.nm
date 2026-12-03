@@ -23,6 +23,32 @@ pub mv struct OptionDef {
 	pub mv env = ""
 	pub var required = false
 	pub var secret = false
+	/** Accepted values; with `choice_values`, each key resolves to its value. **/
+	pub mv choice_keys = List<string>()
+	pub mv choice_values = List<string>()
+	pub var ignore_case = false
+	/** An unknown choice falls back to the default (else it is a `ConfigError`). **/
+	pub var invalid_default = false
+	pub var trim_slash = false
+	pub var strip_scheme = false
+}
+
+// The value `value` resolves to among `d`'s choices, or "" when it is not one.
+func choice_of = (ref OptionDef d, view string value, out string) {
+	var found = "".copy()
+	const wanted = value.to_string()
+	var i = 0
+	while i < d.choice_keys.length; i += 1 {
+		const key = d.choice_keys.at_or_panic(i).copy()
+		var same = key == wanted
+		if d.ignore_case && key.to_lowercase() == wanted.to_lowercase() {
+			same = true
+		}
+		if same && found.length == 0 {
+			found = d.choice_values.at_or_panic(i).copy()
+		}
+	}
+	return found
 }
 
 /**
@@ -61,6 +87,87 @@ pub mv struct ProviderConfig {
 	 * or "rate limit" in the message is a throttling `TooManyRequests`.
 	 **/
 	pub var github_rate_limit = false
+	/** Options of which at least one must be set (`require_one_of`). **/
+	pub mv require_one_of = List<string>()
+	/** Text before the credential for `AuthKind.header` (`"token "`). **/
+	pub mv auth_prefix = ""
+	/** Appended to the base URL when it does not already end with it (`"/api/v1"`). **/
+	pub mv base_ensure_suffix = ""
+	/** When set, the base URL must be an origin (no path); the label names it in errors. **/
+	pub mv base_origin_label = ""
+	pub mv base_origin_example = ""
+	/** Response transforms: drop `null` members; return member `unwrap` of the body. **/
+	pub var strip_nulls = false
+	pub mv unwrap = ""
+	pub var unwrap_skip_paginated = false
+
+	/** Add a choice to option `name` (`value` is what `key` resolves to). **/
+	pub func choice = (ref self, view string name, view string key, view string value) {
+		var i = 0
+		while i < self.options.length; i += 1 {
+			ref d = self.options.at(i)
+			if d.name == name {
+				d.choice_keys.push(key.to_string())
+				d.choice_values.push(value.to_string())
+			}
+		}
+	}
+
+	/** Set option `name`'s clean-up flags. **/
+	pub func option_flags = (
+		ref self,
+		view string name,
+		bool ignore_case,
+		bool invalid_default,
+		bool trim_slash,
+		bool strip_scheme
+	) {
+		var i = 0
+		while i < self.options.length; i += 1 {
+			ref d = self.options.at(i)
+			if d.name == name {
+				d.ignore_case = ignore_case
+				d.invalid_default = invalid_default
+				d.trim_slash = trim_slash
+				d.strip_scheme = strip_scheme
+			}
+		}
+	}
+
+	/** `value` for option `name` after its choices and clean-ups. **/
+	pub func clean_option = (ref self, view string name, view string value, out string) {
+		var text = value.to_string()
+		var i = 0
+		while i < self.options.length; i += 1 {
+			ref d = self.options.at(i)
+			if d.name == name {
+				if d.choice_keys.length > 0 {
+					var mapped = choice_of(ref d, text)
+					if mapped.length == 0 && d.invalid_default {
+						mapped = choice_of(ref d, d.default_value)
+					}
+					if mapped.length > 0 {
+						text = mapped.copy()
+					}
+				}
+				if d.strip_scheme {
+					const lower = text.to_lowercase()
+					if lower.starts_with("https://") {
+						text = text.substring(8, text.length)
+					}
+					if lower.starts_with("http://") {
+						text = text.substring(7, text.length)
+					}
+				}
+				if d.trim_slash {
+					while text.ends_with("/") {
+						text = text.substring(0, text.length - 1)
+					}
+				}
+			}
+		}
+		return text
+	}
 
 	/** Map `status` to error `tag` (a class from `error_class`, or a built-in name). **/
 	pub func map_status = (ref self, int status, view string tag) {
@@ -167,8 +274,20 @@ pub mv struct Client {
 		self.set_values.push(value.to_string())
 	}
 
-	/** The value of option `name`: set, else its environment variable, else its default. **/
+	/**
+	 * The value of option `name`: set, else its environment variable, else its default;
+	 * then its choices and clean-ups.
+	 **/
 	pub func get = (ref self, view string name, out string?) {
+		const raw = self.raw_option(name)
+		if raw == null {
+			return null
+		}
+		return self.config.clean_option(name, raw ?? "".copy())
+	}
+
+	// The option's value before choices and clean-ups.
+	func raw_option = (ref self, view string name, out string?) {
 		var i = 0
 		while i < self.set_names.length; i += 1 {
 			if self.set_names.at_or_panic(i) == name {
@@ -209,12 +328,28 @@ pub mv struct Client {
 		return null
 	}
 
-	// Every required option, or the first missing one as a ConfigError.
-	func check_options = (ref self, out ApiError?) {
+	// Every required option, or the first missing one as a ConfigError. An anonymous
+	// operation needs no secret options.
+	func check_options = (ref self, bool anonymous, out ApiError?) {
 		var i = 0
 		while i < self.config.options.length; i += 1 {
 			ref d = self.config.options.at(i)
-			if d.required {
+			if d.choice_keys.length > 0 && !d.invalid_default {
+				const name = d.name.copy()
+				const raw = self.raw_option(name) ?? "".copy()
+				if raw.length > 0 && choice_of(ref d, raw).length == 0 {
+					var names = StringBuilder()
+					var k = 0
+					while k < d.choice_keys.length; k += 1 {
+						if k > 0 {
+							names.append_string_view(", ")
+						}
+						names.append_string_view(d.choice_keys.at_or_panic(k))
+					}
+					return config_error(name, "option " + name + " must be one of " + names.to_string() + ", got " + raw)
+				}
+			}
+			if d.required && !(anonymous && d.secret) {
 				const name = d.name.copy()
 				const env = d.env.copy()
 				const v = self.get(name)
@@ -242,7 +377,59 @@ pub mv struct Client {
 				return config_error(n, "unknown option " + n)
 			}
 		}
+		if self.config.require_one_of.length > 0 && !anonymous {
+			var any = false
+			var names = StringBuilder()
+			var k = 0
+			while k < self.config.require_one_of.length; k += 1 {
+				const n = self.config.require_one_of.at_or_panic(k).copy()
+				if (self.get(n) ?? "".copy()).length > 0 {
+					any = true
+				}
+				if k > 0 {
+					names.append_string_view(" or ")
+				}
+				names.append_string_view(n)
+			}
+			if !any {
+				const first = self.config.require_one_of.at_or_panic(0).copy()
+				return config_error(first, "set option " + names.to_string())
+			}
+		}
 		return null
+	}
+
+	// The base URL after its suffix and origin rules, or a ConfigError.
+	func base_url = (ref self, out string ! CallError) {
+		// A base URL may name options (`https://{region}.api.example.com`).
+		var base = self.expand_template(self.get(self.config.base_url_option) ?? "".copy())
+		if base.length == 0 {
+			return .failed(config_error(self.config.base_url_option, "no base URL"))
+		}
+		while base.ends_with("/") {
+			base = base.substring(0, base.length - 1)
+		}
+		const label = self.config.base_origin_label.copy()
+		if label.length > 0 {
+			const lower = base.to_lowercase()
+			const loopback = lower.starts_with("http://localhost") || lower.starts_with("http://127.0.0.1")
+			const https = lower.starts_with("https://")
+			if !https && !loopback {
+				return .failed(config_error(self.config.base_url_option, label + " must use HTTPS"))
+			}
+			const after = base.index_of("://") + 3
+			if base.index_of_from("/", after) >= 0 || base.index_of_from("@", after) >= 0 {
+				return .failed(config_error(
+					self.config.base_url_option,
+					label + " must be an origin such as " + self.config.base_origin_example + ", without a path",
+				))
+			}
+		}
+		const suffix = self.config.base_ensure_suffix.copy()
+		if suffix.length > 0 && !base.ends_with(suffix) {
+			base = base + suffix
+		}
+		return base
 	}
 
 	/**
@@ -250,7 +437,7 @@ pub mv struct Client {
 	 * member is `InvalidInput`; a missing option is `ConfigError`.
 	 **/
 	pub func encode = (ref self, ref Operation op, ref Value input, out HttpRequest ! CallError) {
-		const missing = self.check_options()
+		const missing = self.check_options(op.anonymous)
 		if missing != null {
 			return .failed(missing.deep_copy())
 		}
@@ -259,11 +446,7 @@ pub mv struct Client {
 		}
 		var req = HttpRequest()
 		req.method = op.method.copy()
-		// A base URL may name options (`https://{region}.api.example.com`).
-		const base = self.expand_template(self.get(self.config.base_url_option) ?? "".copy())
-		if base.length == 0 {
-			return .failed(config_error(self.config.base_url_option, "no base URL"))
-		}
+		const base = self.base_url()!
 
 		// Labels: {name} and greedy {name+}.
 		var path = op.uri.copy()
@@ -408,12 +591,27 @@ pub mv struct Client {
 			ua = "distilled-nomen/0.1".copy()
 		}
 		req.headers.put("User-Agent", ua)
+		// A header may be declared more than once: the first alternative with all its
+		// options set wins.
+		var declared = List<string>()
 		var h = 0
 		while h < self.config.headers.length(); h += 1 {
-			const value = self.expand_template(self.config.headers.value_at(h))
-			if value.length > 0 {
-				req.headers.put(self.config.headers.name_at(h), value)
+			const name = self.config.headers.name_at(h).to_lowercase()
+			var done = false
+			var k = 0
+			while k < declared.length; k += 1 {
+				if declared.at_or_panic(k) == name {
+					done = true
+				}
 			}
+			const value = self.expand_template(self.config.headers.value_at(h))
+			if !done && value.length > 0 {
+				req.headers.put(self.config.headers.name_at(h), value)
+				declared.push(name.copy())
+			}
+		}
+		if op.anonymous {
+			return req
 		}
 		match self.config.auth {
 			case .none {}
@@ -426,7 +624,7 @@ pub mv struct Client {
 			case .header {
 				const token = self.get(self.config.auth_option) ?? "".copy()
 				if token.length > 0 {
-					req.headers.put(self.config.auth_header, token)
+					req.headers.put(self.config.auth_header, self.config.auth_prefix + token)
 				}
 			}
 			case .basic {
@@ -494,6 +692,14 @@ pub mv struct Client {
 				return Value.str(res.body)
 			}
 			var output = parsed.value.deep_copy()
+			if self.config.strip_nulls {
+				output.strip_nulls()
+			}
+			const unwrap = self.config.unwrap.copy()
+			const skip = self.config.unwrap_skip_paginated && op.pagination.enabled
+			if unwrap.length > 0 && !skip && output.is_object() && output.has(unwrap) {
+				output = output.field(unwrap)
+			}
 			var i = 0
 			while i < op.sensitive_output.length; i += 1 {
 				mark_secret(ref output, op.sensitive_output.at_or_panic(i))

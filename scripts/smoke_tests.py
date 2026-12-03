@@ -31,6 +31,7 @@ OP = re.compile(
     re.S,
 )
 MEMBER = re.compile(r'op\.member\("([^"]*)", "([^"]*)", Bind\.(\w+), (true|false), (true|false)\)')
+CHOICE = re.compile(r'c\.config\.choice\("([^"]*)", "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)')
 METHOD = re.compile(r'pub func (\w+) = \(ref self, ref Value input, out Value ! CallError\) \{\n\t\treturn self\.client\.call\(ref input, (\w+)\(\)\)')
 STRUCT = re.compile(r"^pub mv struct (\w+) \{", re.M)
 NAMESPACE_OF = lambda path: "::".join(path.relative_to(SRC.parent).parent.parts)
@@ -86,17 +87,25 @@ def test_for(provider, path):
             if not any(o[0] == name and o[1] for o in options):
                 values.setdefault(name, f"test_{name}")
     defaults = {name: default for name, default, *_ in options}
+    choices = {}
+    for name, key, value in CHOICE.findall(text):
+        choices.setdefault(name, {})[key] = value
     base = defaults.get(base_option, "")
     if not base.startswith("http") or "{" in base:
         names = re.findall(r"\{(\w+)\}", base)
         if base.startswith("{") and len(names) == 1 and base == "{" + names[0] + "}":
-            values[names[0]] = "https://smoke.test"
+            if names[0] not in choices:
+                values[names[0]] = "https://smoke.test"
         elif names:
             for name in names:
-                values.setdefault(name, defaults.get(name) or "smoke")
+                if name not in choices:
+                    values.setdefault(name, defaults.get(name) or "smoke")
         else:
             values[base_option] = "https://smoke.test"
     resolved = {**defaults, **values}
+    for name, table in choices.items():
+        if resolved.get(name) in table:
+            resolved[name] = table[resolved[name]]
     base = resolved.get(base_option, "")
     for name in re.findall(r"\{(\w+)\}", base):
         base = base.replace("{" + name + "}", resolved.get(name, ""))

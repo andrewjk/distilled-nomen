@@ -332,6 +332,74 @@ func const_name = (view string category, out string) {
 	return snake_case(category).to_uppercase()
 }
 
+// Whether `list` (a JSON array of strings) holds `name`.
+func list_has = (Value list, view string name, out bool) {
+	var found = false
+	var i = 0
+	while i < list.length(); i += 1 {
+		if list.at(i).is_string() && list.at(i).as_string() == name {
+			found = true
+		}
+	}
+	return found
+}
+
+// An option's choices (a list of values, or a map of value to text) and clean-up flags.
+func emit_option_extras = (view string name, Value o, ref StringBuilder c) {
+	const choices = o.field("choices")
+	var i = 0
+	while i < choices.length(); i += 1 {
+		if choices.is_array() {
+			const v = choices.at(i).as_string()
+			c.append_string_view("\tc.config.choice(\{nomen_quote(name)}, \{nomen_quote(v)}, \{nomen_quote(v)})\n")
+		} else {
+			c.append_string_view("\tc.config.choice(\{nomen_quote(name)}, \{nomen_quote(choices.key_at(i))}, \{nomen_quote(choices.at(i).as_string())})\n")
+		}
+	}
+	const ignore_case = o.get_bool("ignore_case") ?? false
+	const invalid_default = o.text_of("invalid") == "default"
+	const trim_slash = o.get_bool("trim_slash") ?? false
+	const strip_scheme = o.get_bool("strip_scheme") ?? false
+	if ignore_case || invalid_default || trim_slash || strip_scheme {
+		c.append_string_view("\tc.config.option_flags(\{nomen_quote(name)}, \{ignore_case}, \{invalid_default}, \{trim_slash}, \{strip_scheme})\n")
+	}
+}
+
+// Auth prefix, base-URL rules, require_one_of and response transforms.
+func emit_provider_extras = (Value provider, ref StringBuilder c) {
+	const auth = provider.field("auth")
+	if auth.kind_of("prefix") == JsonKind.string {
+		c.append_string_view("\tc.config.auth_prefix = \{nomen_quote(auth.text_of("prefix"))}\n")
+	}
+	const base = provider.field("base_url")
+	if base.kind_of("ensure_suffix") == JsonKind.string {
+		c.append_string_view("\tc.config.base_ensure_suffix = \{nomen_quote(base.text_of("ensure_suffix"))}\n")
+	}
+	const origin = base.field("origin")
+	if origin.is_object() {
+		c.append_string_view("\tc.config.base_origin_label = \{nomen_quote(origin.text_of("label"))}\n")
+		c.append_string_view("\tc.config.base_origin_example = \{nomen_quote(origin.text_of("example"))}\n")
+	}
+	const one_of = provider.field("require_one_of")
+	var i = 0
+	while i < one_of.length(); i += 1 {
+		c.append_string_view("\tc.config.require_one_of.push(\{nomen_quote(one_of.at(i).as_string())})\n")
+	}
+	const transforms = provider.field("transform_response")
+	i = 0
+	while i < transforms.length(); i += 1 {
+		const t = transforms.at(i)
+		if t.is_string() && t.as_string() == "strip_nulls" {
+			c.append_string_view("\tc.config.strip_nulls = true\n")
+		}
+		if t.is_object() && t.kind_of("unwrap") == JsonKind.string {
+			c.append_string_view("\tc.config.unwrap = \{nomen_quote(t.text_of("unwrap"))}\n")
+			const skip = t.get_bool("skip_paginated") ?? false
+			c.append_string_view("\tc.config.unwrap_skip_paginated = \{skip}\n")
+		}
+	}
+}
+
 // The provider's `error_classes` and `status_map` as `c.config` calls.
 func emit_provider_errors = (Value provider, ref StringBuilder c) {
 	const classes = provider.field("error_classes")
@@ -491,6 +559,9 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		var f = StringBuilder()
 		f.append_string_view("func \{fname} = (out Operation) {\n")
 		f.append_string_view("\tvar op = Operation(\{nomen_quote(op_name)}, \{nomen_quote(http.text_of("method"))}, \{nomen_quote(http.text_of("uri"))})\n")
+		if list_has(provider.field("public_operations"), op_name) {
+			f.append_string_view("\top.anonymous = true\n")
+		}
 
 		// Input members.
 		const input = shapes.field(op.field("input").text_of("target"))
@@ -696,6 +767,7 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		const req = o.get_bool("required") ?? false
 		const secret = o.get_bool("secret") ?? false
 		c.append_string_view("\tc.config.option(\{nomen_quote(name)}, \{nomen_quote(dflt)}, \{nomen_quote(oenv)}, \{req}, \{secret})\n")
+		emit_option_extras(name, o, ref c)
 		option_names.push(name.copy())
 		readme_options.append_string_view("| `\{name}` | \{oenv} | \{o.text_of("doc")} |\n")
 	}
@@ -720,6 +792,11 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		const hv = headers.at(i)
 		if hv.is_string() {
 			c.append_string_view("\tc.config.headers.add(\{nomen_quote(headers.key_at(i))}, \{nomen_quote(hv.as_string())})\n")
+		}
+		// A list is alternatives: the first whose options are all set is sent.
+		var k = 0
+		while hv.is_array() && k < hv.length(); k += 1 {
+			c.append_string_view("\tc.config.headers.add(\{nomen_quote(headers.key_at(i))}, \{nomen_quote(hv.at(k).as_string())})\n")
 		}
 	}
 	var unknown_tag = provider.text_of("unknown_tag")
@@ -753,6 +830,7 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		c.append_string_view("\tc.config.message_pointers.push(\{nomen_quote(message_ptrs.at_or_panic(i))})\n")
 	}
 	emit_provider_errors(provider, ref c)
+	emit_provider_extras(provider, ref c)
 	const ua = provider.field("user_agent")
 	if ua.is_object() {
 		const ua_env = env_text(ua.field("env"))

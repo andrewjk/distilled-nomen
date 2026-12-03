@@ -242,3 +242,81 @@ pub func test_pagination = (ref Tester t) {
 		"cursor sent",
 	)
 }
+
+func call_text = (ref Client c, mv Operation op, out string) {
+	var input = Value.object()
+	return match c.call(ref input, mv op) {
+		case .ok(v) -> v.encode()
+		case .fail(e) -> match e {
+			case .failed(info) -> info.tag + ": " + info.message
+		}
+	}
+}
+
+// Choices (a map resolves the base URL), clean-ups, auth prefixes and suffixes.
+pub func test_option_rules = (ref Tester t) {
+	var c = Client()
+	c.read_process_env = false
+	c.config.option("region", "us", "", false, false)
+	c.config.choice("region", "us", "https://us.example.com/")
+	c.config.choice("region", "eu", "https://eu.example.com")
+	c.config.option("base_url", "{region}", "", false, false)
+	c.config.option("domain", "", "", false, false)
+	c.config.option_flags("domain", false, false, true, true)
+	c.config.option("token", "", "", true, true)
+	c.config.auth = AuthKind.header
+	c.config.auth_option = "token"
+	c.config.auth_header = "Authorization"
+	c.config.auth_prefix = "token "
+	c.config.base_ensure_suffix = "/api/v1"
+	c.set("token", "t1")
+	c.scripted = true
+	c.script.reply(200, "{\"a\":null,\"b\":{\"c\":null,\"d\":1},\"result\":[1]}")
+	c.script.reply(200, "{}")
+	c.config.strip_nulls = true
+	const got = call_text(ref c, Operation("Get", "GET", "/things"))
+	t.expect(got == "{\"b\":{\"d\":1},\"result\":[1]}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://us.example.com/api/v1/things", first_line(req))
+	t.expect(req.contains("authorization: token t1\n"), "auth prefix")
+	c.set("region", "eu")
+	c.set("domain", "HTTPS://acme.example.com//")
+	t.expect((c.get("domain") ?? "".copy()) == "acme.example.com", "strip scheme and slashes")
+	const got2 = call_text(ref c, Operation("Get", "GET", "/things"))
+	t.expect(first_line(last_request()) == "GET https://eu.example.com/api/v1/things", first_line(last_request()))
+	c.set("region", "mars")
+	const bad = call_text(ref c, Operation("Get", "GET", "/things"))
+	t.expect(bad == "ConfigError: option region must be one of us, eu, got mars", bad)
+}
+
+// require_one_of, header alternatives, anonymous operations and unwrap.
+pub func test_alternatives = (ref Tester t) {
+	var c = Client()
+	c.read_process_env = false
+	c.config.option("base_url", "https://api.example.com", "", false, false)
+	c.config.option("access_token", "", "", false, true)
+	c.config.option("token_id", "", "", false, true)
+	c.config.option("token", "", "", false, true)
+	c.config.require_one_of.push("access_token")
+	c.config.require_one_of.push("token")
+	c.config.headers.add("Authorization", "Bearer {access_token}")
+	c.config.headers.add("Authorization", "{token_id}:{token}")
+	c.config.unwrap = "result"
+	c.scripted = true
+	const missing = call_text(ref c, Operation("Get", "GET", "/x"))
+	t.expect(missing == "ConfigError: set option access_token or token", missing)
+	var open = Operation("Public", "GET", "/x")
+	open.anonymous = true
+	c.script.reply(200, "{\"result\":{\"ok\":true}}")
+	const got = call_text(ref c, mv open)
+	t.expect(got == "{\"ok\":true}", got)
+	c.set("token_id", "id")
+	c.set("token", "secret")
+	c.script.reply(200, "{}")
+	const got2 = call_text(ref c, Operation("Get", "GET", "/x"))
+	t.expect(last_request().contains("authorization: id:secret\n"), "second alternative")
+	c.set("access_token", "at")
+	c.script.reply(200, "{}")
+	const got3 = call_text(ref c, Operation("Get", "GET", "/x"))
+	t.expect(last_request().contains("authorization: Bearer at\n"), "first alternative wins")
+}

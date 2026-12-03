@@ -58,6 +58,8 @@ pub mv struct Operation {
 	pub var raw_response = false
 	/** Whether the input has body members (an empty body is then sent as `{}`). **/
 	pub var has_body = false
+	/** Sent without credentials (the provider's `public_operations`). **/
+	pub var anonymous = false
 	pub mv content_type = "application/json"
 	pub mv errors = List<ErrorDef>()
 	pub mv pagination = Pagination()
@@ -121,6 +123,7 @@ pub mv struct Operation {
 		}
 		op.raw_response = self.raw_response
 		op.has_body = self.has_body
+		op.anonymous = self.anonymous
 		op.content_type = self.content_type.copy()
 		i = 0
 		while i < self.errors.length; i += 1 {

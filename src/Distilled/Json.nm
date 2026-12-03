@@ -140,6 +140,29 @@ pub mv struct Value {
 		}
 	}
 
+	/** Remove every object member whose value is `null`, at any depth. **/
+	pub func strip_nulls = (ref self) {
+		if self.kind == JsonKind.object {
+			var i = self.items.length - 1
+			while i >= 0; i -= 1 {
+				ref b = self.items.at_or_panic(i)
+				if b.kind == JsonKind.null {
+					var _k = self.keys.remove_at_or_panic(i)
+					var _v = self.items.remove_at_or_panic(i)
+				} else {
+					b.strip_nulls()
+				}
+			}
+		}
+		if self.kind == JsonKind.array {
+			var i = 0
+			while i < self.items.length; i += 1 {
+				ref b = self.items.at_or_panic(i)
+				b.strip_nulls()
+			}
+		}
+	}
+
 	/** The key of member `i`. **/
 	pub func key_at = (self, int i, out string) {
 		return self.keys.at_or_panic(i).copy()
