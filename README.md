@@ -22,7 +22,7 @@ Each operation has a known input, a known output and the list of errors it can r
 | Path | What it holds |
 | --- | --- |
 | `src/Distilled/` | The runtime: JSON values, HTTP/1.1 transport, errors, retries, pagination, the REST-JSON protocol |
-| `src/Distilled/<Provider>/` | Generated clients, one namespace per provider |
+| `src/Distilled/<Provider>/` | Generated clients: one namespace per provider, or per service for multi-model providers (`Distilled::Github::Repos`) |
 | `src/Gen/`, `src/main.nm` | The generator (`nomen run -- ...`) |
 | `providers/` | One spec per provider: what the model does not say (auth, base URL, error envelope) |
 | `models/` | Smithy models from Distilled (only `models/neon` is committed) |
@@ -48,6 +48,16 @@ pub func main = (Init init) {
 	}
 }
 ```
+
+## Providers
+
+| Provider | Namespace | Operations |
+| --- | --- | --- |
+| Neon | [`Distilled::Neon`](src/Distilled/Neon/README.md) | 178 |
+| GitHub (REST) | [`Distilled::Github::*`](src/Distilled/Github/README.md), 45 services | 1,251 |
+
+The other provider specs in `providers/` are converted but not generated yet: each needs
+its models (`scripts/models.sh <pkg>`) and then `scripts/generate.sh <pkg>`.
 
 ## Development
 

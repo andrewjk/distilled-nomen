@@ -1,0 +1,139 @@
+import System
+import System::Test
+import Distilled
+import Distilled::Github::Repos
+import Distilled::Github::Users
+
+func repos_with = (out GithubRepos) {
+	var g = GithubRepos()
+	g.client.read_process_env = false
+	g.set("token", "ghp_test")
+	g.client.retry = RetryPolicy.none()
+	g.client.scripted = true
+	return g
+}
+
+func last_request = (out string) {
+	if scripted_requests.length == 0 {
+		return "".copy()
+	}
+	return scripted_requests.at_or_panic(scripted_requests.length - 1).copy()
+}
+
+func first_line = (view string s, out string) {
+	const t = s.to_string()
+	const nl = t.index_of("\n")
+	if nl < 0 {
+		return t
+	}
+	return t.substring(0, nl)
+}
+
+func outcome = (Value ! CallError r, out string) {
+	return match r {
+		case .ok(v) -> v.to_debug_string()
+		case .fail(e) -> match e {
+			case .failed(info) -> info.tag + " \{info.status}: " + info.message
+		}
+	}
+}
+
+func repo_input = (out Value) {
+	var input = Value.object()
+	input.set("owner", Value.str("octo"))
+	input.set("repo", Value.str("hello"))
+	return input
+}
+
+pub func test_get_repo = (ref Tester t) {
+	var g = repos_with()
+	g.client.script.reply(200, "{\"id\":1,\"name\":\"hello\",\"temp_clone_token\":\"tok\"}")
+	var input = repo_input()
+	const got = outcome(g.get(ref input))
+	t.expect(got == "{\"id\":1,\"name\":\"hello\",\"temp_clone_token\":\"<redacted>\"}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.github.com/repos/octo/hello", first_line(req))
+	t.expect(req.contains("authorization: Bearer ghp_test\n"), "bearer token")
+	t.expect(req.contains("accept: application/vnd.github+json\n"), "accept")
+	t.expect(req.contains("x-github-api-version: 2022-11-28\n"), "api version")
+	t.expect(req.contains("user-agent: distilled.cloud-github\n"), "user agent")
+}
+
+pub func test_list_is_bare_array = (ref Tester t) {
+	var g = repos_with()
+	g.client.script.reply(200, "[{\"id\":1,\"temp_clone_token\":\"a\"},{\"id\":2}]")
+	var input = Value.object()
+	input.set("org", Value.str("octo"))
+	input.set("per_page", Value.int(2))
+	const got = outcome(g.list_for_org(ref input))
+	t.expect(got == "[{\"id\":1,\"temp_clone_token\":\"<redacted>\"},{\"id\":2}]", got)
+	t.expect(first_line(last_request()) == "GET https://api.github.com/orgs/octo/repos?per_page=2", first_line(last_request()))
+}
+
+pub func test_errors = (ref Tester t) {
+	var g = repos_with()
+	g.client.script.reply(410, "{\"message\":\"Repository access blocked\"}")
+	g.client.script.reply(422, "{\"message\":\"Validation Failed\",\"errors\":[{\"code\":\"missing_field\"}]}")
+	var input = repo_input()
+	var gone = false
+	match g.get(ref input) {
+		case .ok(v) -> gone = false
+		case .fail(e) -> match e {
+			case .failed(info) -> gone = info.tag == "Gone" && info.has_category(NOT_FOUND_ERROR)
+		}
+	}
+	t.expect(gone, "410 is Gone, a NotFoundError")
+	var code = "".copy()
+	match g.get(ref input) {
+		case .ok(v) -> code = "ok".copy()
+		case .fail(e) -> match e {
+			case .failed(info) -> code = info.tag + " " + info.code + " " + info.message
+		}
+	}
+	t.expect(code == "UnprocessableEntity missing_field Validation Failed", code)
+}
+
+pub func test_rate_limit = (ref Tester t) {
+	var g = repos_with()
+	g.client.script.reply_with(403, "{\"message\":\"API rate limit exceeded\"}", "x-ratelimit-remaining", "0")
+	g.client.script.reply(403, "{\"message\":\"Resource not accessible by integration\"}")
+	var input = repo_input()
+	var limited = "".copy()
+	match g.get(ref input) {
+		case .ok(v) -> limited = "ok".copy()
+		case .fail(e) -> match e {
+			case .failed(info) -> limited = info.tag + " \{info.is_throttling()} \{info.retry_after_ms}"
+		}
+	}
+	t.expect(limited == "TooManyRequests true 60000", limited)
+	const got = outcome(g.get(ref input))
+	t.expect(got == "Forbidden 403: Resource not accessible by integration", got)
+}
+
+pub func test_rate_limit_wait = (ref Tester t) {
+	var info = FailureInfo()
+	info.status = 429
+	info.headers.add("x-ratelimit-remaining", "0")
+	info.headers.add("x-ratelimit-reset", "1000")
+	t.expect(github_rate_limit_wait(ref info, 990000) == 10000, "until the reset")
+	info.retry_after_ms = 3000
+	t.expect(github_rate_limit_wait(ref info, 990000) == 3000, "Retry-After wins")
+	info.status = 404
+	t.expect(github_rate_limit_wait(ref info, 990000) == -1, "only 403 and 429")
+}
+
+pub func test_token_from_gh_token = (ref Tester t) {
+	var u = GithubUsers()
+	u.client.read_process_env = false
+	u.client.env.put("GH_TOKEN", "gho_env")
+	u.client.env.put("GITHUB_USER_AGENT", "my-app")
+	u.client.scripted = true
+	u.client.script.reply(200, "{\"login\":\"octo\"}")
+	var input = Value.object()
+	const got = outcome(u.get_authenticated(ref input))
+	t.expect(got == "{\"login\":\"octo\"}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.github.com/user", first_line(req))
+	t.expect(req.contains("authorization: Bearer gho_env\n"), "GH_TOKEN fallback")
+	t.expect(req.contains("user-agent: my-app\n"), "GITHUB_USER_AGENT")
+}
