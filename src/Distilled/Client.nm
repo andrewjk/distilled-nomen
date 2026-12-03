@@ -259,7 +259,8 @@ pub mv struct Client {
 		}
 		var req = HttpRequest()
 		req.method = op.method.copy()
-		const base = self.get(self.config.base_url_option) ?? "".copy()
+		// A base URL may name options (`https://{region}.api.example.com`).
+		const base = self.expand_template(self.get(self.config.base_url_option) ?? "".copy())
 		if base.length == 0 {
 			return .failed(config_error(self.config.base_url_option, "no base URL"))
 		}
