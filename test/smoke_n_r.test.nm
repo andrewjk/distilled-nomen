@@ -7,6 +7,7 @@ import Distilled::NetBird
 import Distilled::Notion::AgentSkills
 import Distilled::Npm::Access
 import Distilled::Okta
+import Distilled::Onepassword::Connect
 import Distilled::OpenSearch
 import Distilled::Opencode
 import Distilled::Ovh::Baremetal
@@ -107,6 +108,21 @@ pub func test_smoke_okta = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://smoke.test/api/v1/org", first_line(req))
+}
+
+pub func test_smoke_onepassword = (ref Tester t) {
+	var c = OnepasswordConnect()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_server_health(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET http://localhost:8080/v1/health", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
 
 pub func test_smoke_opensearch = (ref Tester t) {
