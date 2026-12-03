@@ -12,6 +12,7 @@ import Distilled::Opencode
 import Distilled::Ovh::Baremetal
 import Distilled::Paypal::BillingSubscriptionsV1
 import Distilled::Plaid
+import Distilled::PlanetScale
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -172,4 +173,21 @@ pub func test_smoke_plaid = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://sandbox.plaid.com/fdx/recipients", first_line(req))
+}
+
+pub func test_smoke_planetscale = (ref Tester t) {
+	var c = PlanetScale()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("access_token", "test_access_token")
+	c.set("organization", "test_organization")
+	c.set("token", "test_token")
+	c.set("token_id", "test_token_id")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_current_user(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.planetscale.com/v1/user", first_line(req))
 }
