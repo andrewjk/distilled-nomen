@@ -9,6 +9,7 @@ import Distilled::Npm::Access
 import Distilled::Okta
 import Distilled::OpenSearch
 import Distilled::Opencode
+import Distilled::Ovh::Baremetal
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -124,4 +125,19 @@ pub func test_smoke_opencode = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET http://127.0.0.1:4096/api/mcp", first_line(req))
 	t.expect(req.contains("authorization: Basic dGVzdF91c2VybmFtZTp0ZXN0X3Bhc3N3b3Jk\n"), "auth")
+}
+
+pub func test_smoke_ovh = (ref Tester t) {
+	var c = OvhBaremetal()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key", "test_api_key")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_dedicated_server(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://eu.api.ovh.com/1.0/dedicated/server", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
 }
