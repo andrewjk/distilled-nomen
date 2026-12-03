@@ -13,6 +13,7 @@ import Distilled::GrowthBook
 import Distilled::Gusto
 import Distilled::Hetzner::Actions
 import Distilled::Hostinger
+import Distilled::HuggingFace::Agents
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -191,4 +192,19 @@ pub func test_smoke_hostinger = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://developers.hostinger.com/api/gpu/v1/pools", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_huggingface = (ref Tester t) {
+	var c = HuggingFaceAgents()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_agent_harnesses(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://huggingface.co/api/agent-harnesses", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
