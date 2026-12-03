@@ -4,6 +4,7 @@ import System
 import System::Test
 import Distilled
 import Distilled::Intercom
+import Distilled::Kubernetes::Admissionregistration
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -43,4 +44,20 @@ pub func test_smoke_intercom = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.intercom.io/me", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_kubernetes = (ref Tester t) {
+	var c = KubernetesAdmissionregistration()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("base_url", "https://smoke.test")
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_admissionregistration_api_group(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/apis/admissionregistration.k8s.io/", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
