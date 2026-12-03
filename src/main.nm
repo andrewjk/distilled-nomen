@@ -78,7 +78,7 @@ pub func main = (Init init) {
 	const provider_path = init.args.at_or(2, "")
 	const type_name = init.args.at_or(3, "")
 	const out_dir = init.args.at_or(4, "")
-	const model = read_json(model_path)
+	var model = read_json(model_path)
 	var provider = read_json(provider_path)
 	if model.is_null() || provider.is_null() {
 		return
@@ -102,7 +102,7 @@ pub func main = (Init init) {
 			provider.set(key, v.deep_copy())
 		}
 	}
-	const res = generate(model, provider, type_name)
+	const res = generate(ref model, provider, type_name)
 	if !res.ok {
 		Console.write_line("FAIL \{type_name}: \{res.message}")
 		return

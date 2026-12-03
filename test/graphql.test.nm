@@ -1,0 +1,116 @@
+import Distilled
+import System
+import System::Test
+
+func gql = (out Client) {
+	var c = Client()
+	c.config.title = "Test"
+	c.config.option("api_key", "", "", false, true)
+	c.config.graphql_auth_options.push("api_key")
+	c.config.option("base_url", "https://api.example.com", "", false, false)
+	c.config.base_url_option = "base_url"
+	c.config.graphql_path = "/graphql"
+	c.config.graphql_accept = "application/graphql-response+json, application/json"
+	c.config.graphql_missing = "TEST_API_KEY is required"
+	c.config.headers.add("Authorization", "Bearer {api_key}")
+	c.config.unknown_tag = "TestGraphqlError"
+	c.config.message_pointers.push("/errors/0/message")
+	c.config.code_pointers.push("/errors/0/extensions/code")
+	var e = error_def("TestNotFound", NOT_FOUND_ERROR, false, false)
+	var m = Matcher()
+	m.code = "INPUT_ERROR"
+	m.message = "Entity not found"
+	e.matchers.push(mv m)
+	c.config.graphql_errors.push(mv e)
+	var e2 = error_def("TestInvalidInput", BAD_REQUEST_ERROR, false, false)
+	var m2 = Matcher()
+	m2.code = "INPUT_ERROR"
+	e2.matchers.push(mv m2)
+	c.config.graphql_errors.push(mv e2)
+	c.read_process_env = false
+	c.retry = RetryPolicy.none()
+	c.scripted = true
+	return c
+}
+
+func last_request = (out string) {
+	if scripted_requests.length == 0 {
+		return "".copy()
+	}
+	return scripted_requests.at_or_panic(scripted_requests.length - 1).copy()
+}
+
+func first_line = (view string s, out string) {
+	const t = s.to_string()
+	const nl = t.index_of("\n")
+	if nl < 0 {
+		return t
+	}
+	return t.substring(0, nl)
+}
+
+func outcome = (Value ! CallError r, out string) {
+	return match r {
+		case .ok(v) -> v.encode()
+		case .fail(e) -> match e {
+			case .failed(info) -> info.tag + " \{info.status}: " + info.message
+		}
+	}
+}
+
+func issue_op = (out Operation) {
+	return graphql_operation("issue", "/graphql", "query($id: String!) { issue(id: $id) { id title } }", "issue")
+}
+
+pub func test_graphql_request = (ref Tester t) {
+	var c = gql()
+	c.set("api_key", "k1")
+	c.script.reply(200, "{\"data\":{\"issue\":{\"id\":\"i1\",\"title\":\"Bug\"}}}")
+	var input = Value.object()
+	input.set("id", Value.str("ENG-1"))
+	const got = outcome(c.call(ref input, issue_op()))
+	t.expect(got == "{\"id\":\"i1\",\"title\":\"Bug\"}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "POST https://api.example.com/graphql", first_line(req))
+	t.expect(req.contains("authorization: Bearer k1\n"), "auth")
+	t.expect(req.contains("accept: application/graphql-response+json, application/json\n"), "accept")
+	t.expect(req.contains("{\"query\":\"query($id: String!) { issue(id: $id) { id title } }\",\"variables\":{\"id\":\"ENG-1\"}}"), req)
+}
+
+pub func test_graphql_errors = (ref Tester t) {
+	var c = gql()
+	c.set("api_key", "k1")
+	c.script.reply(200, "{\"data\":null,\"errors\":[{\"message\":\"Entity not found: Issue\",\"extensions\":{\"code\":\"INPUT_ERROR\"}}]}")
+	c.script.reply(400, "{\"errors\":[{\"message\":\"Argument id is bad\",\"extensions\":{\"code\":\"INPUT_ERROR\"}}]}")
+	c.script.reply(200, "{\"errors\":[{\"message\":\"Boom\",\"extensions\":{\"code\":\"WHAT\"}}]}")
+	var input = Value.object()
+	input.set("id", Value.str("x"))
+	const a = outcome(c.call(ref input, issue_op()))
+	t.expect(a == "TestNotFound 200: Entity not found: Issue", a)
+	const b = outcome(c.call(ref input, issue_op()))
+	t.expect(b == "TestInvalidInput 400: Argument id is bad", b)
+	const d = outcome(c.call(ref input, issue_op()))
+	t.expect(d == "TestGraphqlError 200: Boom", d)
+}
+
+pub func test_graphql_missing = (ref Tester t) {
+	var c = gql()
+	var input = Value.object()
+	const got = outcome(c.call(ref input, issue_op()))
+	t.expect(got.contains("TEST_API_KEY is required"), got)
+}
+
+pub func test_graphql_pages = (ref Tester t) {
+	var c = gql()
+	c.set("api_key", "k1")
+	c.script.reply(200, "{\"data\":{\"issues\":{\"nodes\":[{\"id\":\"a\"},{\"id\":\"b\"}],\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"c2\"}}}}")
+	c.script.reply(200, "{\"data\":{\"issues\":{\"nodes\":[{\"id\":\"c\"}],\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"c3\"}}}}")
+	var op = graphql_operation("issues", "/graphql", "query($after: String) { issues(after: $after) { nodes { id } pageInfo { hasNextPage endCursor } } }", "issues")
+	op.paginate("after", "pageInfo.endCursor", "nodes", "first")
+	op.pagination.more = "pageInfo.hasNextPage".copy()
+	var input = Value.object()
+	var pages = pages_for(mv op, ref input)
+	const got = outcome(c.collect(ref pages, 0))
+	t.expect(got == "[{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"c\"}]", got)
+	t.expect(last_request().contains("\"variables\":{\"after\":\"c2\"}"), last_request())
+}

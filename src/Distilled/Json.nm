@@ -107,7 +107,7 @@ pub mv struct Value {
 	pub func index_of = (self, view string key, out int) {
 		var i = 0
 		while i < self.keys.length; i += 1 {
-			if self.keys.at_or_panic(i) == key {
+			if self.keys.at(i) == key {
 				return i
 			}
 		}

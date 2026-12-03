@@ -41,6 +41,8 @@ pub mv struct Pagination {
 	pub mv output_token = ""
 	pub mv items = ""
 	pub mv page_size = ""
+	/** Dotted output path of a "more pages" flag (Relay's `pageInfo.hasNextPage`), or "". **/
+	pub mv more = ""
 }
 
 /**
@@ -67,6 +69,10 @@ pub mv struct Operation {
 	/** The `Accept` header, when the operation names one. **/
 	pub mv accept = ""
 	pub mv content_type = "application/json"
+	/** The GraphQL document (`graphql_operation`), or "" for a REST operation. **/
+	pub mv graphql = ""
+	/** Dotted path of the result under the response's `data` (`issue`, `account.byName`). **/
+	pub mv graphql_path = ""
 	pub mv errors = List<ErrorDef>()
 	pub mv pagination = Pagination()
 
@@ -134,6 +140,8 @@ pub mv struct Operation {
 		op.base_url = self.base_url.copy()
 		op.accept = self.accept.copy()
 		op.content_type = self.content_type.copy()
+		op.graphql = self.graphql.copy()
+		op.graphql_path = self.graphql_path.copy()
 		i = 0
 		while i < self.errors.length; i += 1 {
 			ref e = self.errors.at(i)
@@ -144,8 +152,29 @@ pub mv struct Operation {
 		op.pagination.output_token = self.pagination.output_token.copy()
 		op.pagination.items = self.pagination.items.copy()
 		op.pagination.page_size = self.pagination.page_size.copy()
+		op.pagination.more = self.pagination.more.copy()
 		return op
 	}
+}
+
+/**
+ * A GraphQL operation: `document` is POSTed to `path` as `{"query", "variables"}` (the
+ * input is the variables) and the result is `data` at dotted `data_path` ("": all of it).
+ **/
+pub func graphql_operation = (
+	view string name,
+	view string path,
+	view string document,
+	view string data_path,
+	out Operation
+) {
+	var op = Operation(name, "POST", path)
+	op.graphql = document.to_string()
+	op.graphql_path = data_path.to_string()
+	op.has_body = true
+	op.member("query", "query", Bind.body, false, false)
+	op.member("variables", "variables", Bind.body, false, false)
+	return op
 }
 
 /**

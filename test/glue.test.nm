@@ -240,3 +240,53 @@ pub func test_query_styles = (ref Tester t) {
 	t.expect(call_text(ref c, mv op2, ref input) == "{}", "brackets")
 	t.expect(first_line(last_request()) == "GET https://api.example.com/v1/charges?created%5Bgte%5D=5&expand%5B0%5D=data.customer", first_line(last_request()))
 }
+
+pub func test_scaleway = (ref Tester t) {
+	var c = glued("scaleway")
+	c.config.option("region", "fr-par", "", false, false)
+	c.config.option("zone", "fr-par-1", "", false, false)
+	c.config.unknown_tag = "UnknownScalewayError"
+	c.script.reply(200, "{\"servers\":[],\"next\":null}")
+	c.script.reply(400, "{\"type\":\"invalid_arguments\",\"message\":\"Validation error\",\"details\":[{\"argument_name\":\"name\",\"reason\":\"constraint\",\"help_message\":\"too long\"}]}")
+	c.script.reply(404, "{\"type\":\"unknown_resource\",\"message\":\"\\\"abc\\\" not found\"}")
+	c.script.reply(418, "{\"type\":\"weird\",\"message\":\"odd\"}")
+	var op = Operation("ListServers", "GET", "/instance/v1/zones/{zone}/servers")
+	op.member("zone", "zone", Bind.label, true, false)
+	var input = Value.object()
+	const ok = call_text(ref c, op.deep_copy(), ref input)
+	t.expect(ok == "{\"servers\":[]}", ok)
+	t.expect(first_line(last_request()) == "GET https://api.example.com/instance/v1/zones/fr-par-1/servers", first_line(last_request()))
+	const bad = call_text(ref c, op.deep_copy(), ref input)
+	t.expect(bad == "InvalidArgumentsError 400: Validation error (name: too long)", bad)
+	const gone = call_text(ref c, op.deep_copy(), ref input)
+	t.expect(gone == "ResourceNotFoundError 404: \"abc\" not found", gone)
+	const odd = call_text(ref c, mv op, ref input)
+	t.expect(odd == "UnknownScalewayError 418: odd", odd)
+}
+
+pub func test_questrade = (ref Tester t) {
+	var c = glued_base("questrade", "{api_server}")
+	c.config.option("access_token", "", "", false, true)
+	c.config.option("api_server", "", "", false, false)
+	c.config.option("refresh_token", "", "", false, true)
+	c.config.option("login_url", "https://login.questrade.com", "", false, false)
+	c.config.headers.add("Authorization", "Bearer {access_token}")
+	var input = Value.object()
+	const missing = call_text(ref c, Operation("Time", "GET", "/v1/time"), ref input)
+	t.expect(missing.starts_with("ConfigError"), missing)
+	c.set("refresh_token", "r1")
+	c.script.reply(200, "{\"access_token\":\"a1\",\"refresh_token\":\"r2\",\"api_server\":\"https://api01.iq.questrade.com/\",\"expires_in\":1800}")
+	c.script.reply(200, "{\"time\":\"now\"}")
+	c.script.reply(200, "{\"time\":\"later\"}")
+	const first = call_text(ref c, Operation("Time", "GET", "/v1/time"), ref input)
+	t.expect(first == "{\"time\":\"now\"}", first)
+	t.expect(scripted_requests.length >= 2, "two requests")
+	const redeem = scripted_requests.at_or_panic(scripted_requests.length - 2).copy()
+	t.expect(first_line(redeem) == "GET https://login.questrade.com/oauth2/token?grant_type=refresh_token&refresh_token=r1", first_line(redeem))
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api01.iq.questrade.com/v1/time", first_line(req))
+	t.expect(req.contains("authorization: Bearer a1\n"), req)
+	// The token is reused: no second redemption.
+	const again = call_text(ref c, Operation("Time", "GET", "/v1/time"), ref input)
+	t.expect(again == "{\"time\":\"later\"}", again)
+}
