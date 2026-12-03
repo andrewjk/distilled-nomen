@@ -1,0 +1,95 @@
+import System
+import System::Test
+import Distilled
+import Distilled::Neon
+
+func neon_with = (out Neon) {
+	var n = Neon()
+	n.client.read_process_env = false
+	n.set("api_key", "napi_test")
+	n.client.retry = RetryPolicy.none()
+	n.client.scripted = true
+	return n
+}
+
+func last_request = (out string) {
+	if scripted_requests.length == 0 {
+		return "".copy()
+	}
+	return scripted_requests.at_or_panic(scripted_requests.length - 1).copy()
+}
+
+func first_line = (view string s, out string) {
+	const t = s.to_string()
+	const nl = t.index_of("\n")
+	if nl < 0 {
+		return t
+	}
+	return t.substring(0, nl)
+}
+
+func outcome = (Value ! CallError r, out string) {
+	return match r {
+		case .ok(v) -> v.to_debug_string()
+		case .fail(e) -> match e {
+			case .failed(info) -> info.tag + " \{info.status}: " + info.message
+		}
+	}
+}
+
+pub func test_get_project = (ref Tester t) {
+	var n = neon_with()
+	n.client.script.reply(200, "{\"project\":{\"id\":\"quiet-sun\",\"name\":\"demo\"}}")
+	var input = Value.object()
+	input.set("project_id", Value.str("quiet-sun"))
+	const got = outcome(n.get_project(ref input))
+	t.expect(got == "{\"project\":{\"id\":\"quiet-sun\",\"name\":\"demo\"}}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://console.neon.tech/api/v2/projects/quiet-sun", first_line(req))
+	t.expect(req.contains("authorization: Bearer napi_test\n"), "bearer token")
+}
+
+pub func test_declared_error = (ref Tester t) {
+	var n = neon_with()
+	n.client.script.reply(404, "{\"code\":\"\",\"message\":\"project not found\"}")
+	var input = Value.object()
+	input.set("project_id", Value.str("nope"))
+	const got = outcome(n.get_project(ref input))
+	t.expect(got == "NotFound 404: project not found", got)
+}
+
+pub func test_create_api_key_redacts_key = (ref Tester t) {
+	var n = neon_with()
+	n.client.script.reply(200, "{\"id\":7,\"key\":\"napi_secret\",\"name\":\"ci\"}")
+	var input = Value.object()
+	input.set("key_name", Value.str("ci"))
+	const got = outcome(n.create_api_key(ref input))
+	t.expect(got == "{\"id\":7,\"key\":\"<redacted>\",\"name\":\"ci\"}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "POST https://console.neon.tech/api/v2/api_keys", first_line(req))
+	t.expect(req.ends_with("\n\n{\"key_name\":\"ci\"}"), "body")
+}
+
+pub func test_list_projects_pages = (ref Tester t) {
+	var n = neon_with()
+	n.client.script.reply(200, "{\"projects\":[{\"id\":\"a\"}],\"pagination\":{\"cursor\":\"a\"}}")
+	n.client.script.reply(200, "{\"projects\":[],\"pagination\":{}}")
+	var input = Value.object()
+	input.set("limit", Value.int(1))
+	var pages = n.list_projects_pages(ref input)
+	const got = match n.collect(ref pages, 0) {
+		case .ok(items) -> items.encode()
+		case .fail(e) -> "failed"
+	}
+	t.expect(got == "[{\"id\":\"a\"}]", got)
+	t.expect(first_line(last_request()) == "GET https://console.neon.tech/api/v2/projects?cursor=a&limit=1", first_line(last_request()))
+}
+
+pub func test_missing_key = (ref Tester t) {
+	var n = Neon()
+	n.client.read_process_env = false
+	n.client.scripted = true
+	var input = Value.object()
+	const got = outcome(n.list_projects(ref input))
+	t.expect(got == "ConfigError 0: option api_key is required (or set NEON_API_KEY)", got)
+}
