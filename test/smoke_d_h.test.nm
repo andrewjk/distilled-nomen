@@ -11,6 +11,7 @@ import Distilled::Docker
 import Distilled::Doppler
 import Distilled::Entire::Agents
 import Distilled::Exa::Api
+import Distilled::FlyIo::Machines
 import Distilled::Forgejo::Activitypub
 import Distilled::Grafana
 import Distilled::GrowthBook
@@ -164,6 +165,21 @@ pub func test_smoke_exa = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.exa.ai/monitors", first_line(req))
 	t.expect(req.contains("x-api-key: test_api_key\n"), "auth")
+}
+
+pub func test_smoke_flyio = (ref Tester t) {
+	var c = FlyIoMachines()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key", "test_api_key")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_current_token(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.machines.dev/v1/tokens/current", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
 }
 
 pub func test_smoke_forgejo = (ref Tester t) {
