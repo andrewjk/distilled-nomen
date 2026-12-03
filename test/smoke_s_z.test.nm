@@ -23,6 +23,7 @@ import Distilled::Vanta::AuditorApi
 import Distilled::Vercel::AccessGroups
 import Distilled::Workos
 import Distilled::Xata
+import Distilled::Zendesk
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -351,4 +352,19 @@ pub func test_smoke_xata = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.xata.tech/v2", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_zendesk = (ref Tester t) {
+	var c = Zendesk()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("access_token", "test_access_token")
+	c.set("subdomain", "https://smoke.test")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_tags(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/api/v2/tags", first_line(req))
 }
