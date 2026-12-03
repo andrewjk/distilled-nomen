@@ -5,6 +5,7 @@ import System::Test
 import Distilled
 import Distilled::NetBird
 import Distilled::Notion::AgentSkills
+import Distilled::Npm::Access
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -58,5 +59,21 @@ pub func test_smoke_notion = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.notion.com/v1/ai/plugins", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
+}
+
+pub func test_smoke_npm = (ref Tester t) {
+	var c = NpmAccess()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	input.set("orgName", Value.str("l1"))
+	const got = outcome(c.get_org_packages(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://registry.npmjs.org/-/org/l1/package", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
