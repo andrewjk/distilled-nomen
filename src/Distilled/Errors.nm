@@ -247,6 +247,24 @@ pub func status_error = (int status, out ApiError) {
 	}
 }
 
+/**
+ * The built-in error named `tag` (`"ServiceUnavailable"`), or an error with that tag and no
+ * categories when no built-in has it (a provider's own status-map name).
+ **/
+pub func builtin_by_tag = (view string tag, out ApiError) {
+	var found = -1
+	var status = 400
+	while status <= 504; status += 1 {
+		if found < 0 && status_error(status).tag == tag {
+			found = status
+		}
+	}
+	if found < 0 {
+		return builtin_error(tag, 0, false, false)
+	}
+	return status_error(found)
+}
+
 /** Distilled's RETRYABLE_HTTP_STATUSES. **/
 pub func is_retryable_status = (int status, out bool) {
 	return status == 408 || status == 423 || status == 429 || status == 500 || status == 502

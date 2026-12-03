@@ -49,6 +49,54 @@ pub mv struct ProviderConfig {
 	pub mv message_pointers = List<string>()
 	/** Headers sent on every request; `{option}` in a value is replaced by that option. **/
 	pub mv headers = Headers()
+	/** The option holding the provider's own User-Agent, if it has one. **/
+	pub mv user_agent_option = ""
+	/** Status codes the provider maps to its own error tags (`status_map`), in order. **/
+	pub mv status_codes = List<int>()
+	pub mv status_tags = List<string>()
+	/** The provider's own error classes (`error_classes`), found by tag. **/
+	pub mv classes = List<ErrorDef>()
+	/**
+	 * GitHub's rate-limit rule: a 403 or 429 with Retry-After, `x-ratelimit-remaining: 0`
+	 * or "rate limit" in the message is a throttling `TooManyRequests`.
+	 **/
+	pub var github_rate_limit = false
+
+	/** Map `status` to error `tag` (a class from `error_class`, or a built-in name). **/
+	pub func map_status = (ref self, int status, view string tag) {
+		self.status_codes.push(status)
+		self.status_tags.push(tag.to_string())
+	}
+
+	/** Declare one of the provider's own error classes. **/
+	pub func error_class = (ref self, mv ErrorDef def) {
+		self.classes.push(mv def)
+	}
+
+	/** The error for `status` from the provider's status map, or an empty tag. **/
+	pub func mapped_status = (ref self, int status, out ApiError) {
+		var tag = "".copy()
+		var i = 0
+		while i < self.status_codes.length; i += 1 {
+			if tag.length == 0 && self.status_codes.at_or_panic(i) == status {
+				tag = self.status_tags.at_or_panic(i).copy()
+			}
+		}
+		if tag.length == 0 {
+			return ApiError()
+		}
+		var e = builtin_by_tag(tag)
+		i = 0
+		while i < self.classes.length; i += 1 {
+			ref c = self.classes.at(i)
+			if c.tag == tag {
+				e.categories = c.categories
+				e.retryable = c.retryable
+				e.throttling = c.throttling
+			}
+		}
+		return e
+	}
 
 	pub func option = (
 		ref self,
@@ -102,7 +150,8 @@ pub mv struct Client {
 	pub var read_process_env = true
 	mv process_env = ProcessEnv()
 	pub var retry = RetryPolicy()
-	pub mv user_agent = "distilled-nomen/0.1"
+	/** The User-Agent; empty means the provider's (`user_agent_option`), else the runtime's. **/
+	pub mv user_agent = ""
 	mv rng = Random()
 
 	/** Set option `name` (an unknown name is a `ConfigError` on the next call). **/
@@ -350,7 +399,14 @@ pub mv struct Client {
 			}
 		}
 		req.headers.put("Accept", "application/json")
-		req.headers.put("User-Agent", self.user_agent)
+		var ua = self.user_agent.copy()
+		if ua.length == 0 && self.config.user_agent_option.length > 0 {
+			ua = self.get(self.config.user_agent_option) ?? "".copy()
+		}
+		if ua.length == 0 {
+			ua = "distilled-nomen/0.1".copy()
+		}
+		req.headers.put("User-Agent", ua)
 		var h = 0
 		while h < self.config.headers.length(); h += 1 {
 			const value = self.expand_template(self.config.headers.value_at(h))
@@ -464,11 +520,25 @@ pub mv struct Client {
 		info.retry_after_ms = parse_retry_after(ra)
 
 		var e = make_error("", 0, "")
+		var limited = -1
+		if self.config.github_rate_limit {
+			limited = github_rate_limit_wait(ref info, Time.now_ms() as int)
+		}
 		const declared = match_declared(ref op.errors, ref info)
-		if declared != null {
+		// Independent ifs rather than a `switch`: assigning a local inside switch cases
+		// miscompiles on aarch64 (FOLLOWUP.md).
+		if limited >= 0 {
+			e = builtin_error("TooManyRequests", THROTTLING_ERROR, true, true)
+			info.retry_after_ms = limited
+		}
+		if limited < 0 && declared != null {
 			e = declared.deep_copy()
-		} else {
-			e = status_error(res.status)
+		}
+		if limited < 0 && declared == null {
+			e = self.config.mapped_status(res.status)
+			if e.tag.length == 0 {
+				e = status_error(res.status)
+			}
 			if e.tag.length == 0 {
 				e.tag = self.config.unknown_tag.copy()
 			}
@@ -675,4 +745,34 @@ func envelope_text = (Value body, ref List<string> pointers, bool numbers, out s
 		}
 	}
 	return "".copy()
+}
+
+/**
+ * GitHub's rate-limit reading (Distilled's github protocol.ts `rateLimited`): the wait in
+ * milliseconds when a 403/429 is a rate limit, else -1. The wait is Retry-After, else until
+ * `x-ratelimit-reset` when the quota is exhausted, else a minute (the secondary limit).
+ **/
+pub func github_rate_limit_wait = (ref FailureInfo info, int now_ms, out int) {
+	if info.status != 403 && info.status != 429 {
+		return -1
+	}
+	const remaining = info.headers.get("x-ratelimit-remaining") ?? "".copy()
+	const exhausted = remaining == "0"
+	const mentions = info.message.to_lowercase().contains("rate limit")
+	if info.retry_after_ms < 0 && !exhausted && !mentions {
+		return -1
+	}
+	if info.retry_after_ms >= 0 {
+		return info.retry_after_ms
+	}
+	const reset = info.headers.get("x-ratelimit-reset") ?? "".copy()
+	const reset_ms = parse_retry_after(reset)
+	if exhausted && reset_ms >= 0 {
+		const wait = reset_ms - now_ms
+		if wait < 0 {
+			return 0
+		}
+		return wait
+	}
+	return 60000
 }

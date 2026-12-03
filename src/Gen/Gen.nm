@@ -332,6 +332,36 @@ func const_name = (view string category, out string) {
 	return snake_case(category).to_uppercase()
 }
 
+// The provider's `error_classes` and `status_map` as `c.config` calls.
+func emit_provider_errors = (Value provider, ref StringBuilder c) {
+	const classes = provider.field("error_classes")
+	var i = 0
+	while i < classes.length(); i += 1 {
+		const def = classes.at(i)
+		const cats = def.field("categories")
+		var expr = "0".copy()
+		var k = 0
+		while k < cats.length(); k += 1 {
+			const name = const_name(cats.at(k).as_string())
+			if k == 0 {
+				expr = name.copy()
+			} else {
+				expr = expr + " | " + name
+			}
+		}
+		const retryable = def.get_bool("retryable") ?? false
+		c.append_string_view("\tc.config.error_class(error_def(\{nomen_quote(classes.key_at(i))}, \{expr}, \{retryable}, false))\n")
+	}
+	const map = provider.field("status_map")
+	i = 0
+	while i < map.length(); i += 1 {
+		const tag = map.at(i)
+		if tag.is_string() {
+			c.append_string_view("\tc.config.map_status(\{map.key_at(i)}, \{nomen_quote(tag.as_string())})\n")
+		}
+	}
+}
+
 // Lines that declare one error's matchers (`var m = Matcher() ...`), or "" plus a comment
 // when a matcher uses something the runtime does not support (regex, headers).
 func emit_matcher = (Value m, view string error_var, view string var_name, ref StringBuilder sb) {
@@ -503,23 +533,31 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		// Output: sensitive paths and raw responses.
 		const output_id = op.field("output").text_of("target")
 		if output_id.length > 0 {
-			var found = List<string>()
-			sensitive_paths(shapes, output_id, "", 0, ref found)
-			var k = 0
-			while k < found.length; k += 1 {
-				f.append_string_view("\top.sensitive(\{nomen_quote(found.at_or_panic(k))})\n")
-			}
+			// A structure whose only member is rawResponse (or httpPayload) is a bare payload:
+			// the output IS that member's value. It is decoded as JSON unless the target is a
+			// blob or string, which come back as the raw body.
 			const out_members = shapes.field(output_id).field("members")
-			k = 0
+			var sens_root = output_id.copy()
+			var k = 0
 			while k < out_members.length(); k += 1 {
 				const omt = out_members.at(k).field("traits")
 				if omt.has("com.distilled.openapi#rawResponse") || omt.has("smithy.api#httpPayload") {
-					const target = shapes.field(out_members.at(k).text_of("target"))
-					const tk = target.text_of("type")
-					if omt.has("com.distilled.openapi#rawResponse") || tk == "blob" || tk == "string" {
+					const target_id = out_members.at(k).text_of("target")
+					const tk = shapes.field(target_id).text_of("type")
+					const prelude_raw = target_id == "smithy.api#Blob" || target_id == "smithy.api#String"
+					if tk == "blob" || tk == "string" || prelude_raw {
 						f.append_string_view("\top.raw_response = true\n")
 					}
+					if out_members.length() == 1 {
+						sens_root = target_id.copy()
+					}
 				}
+			}
+			var found = List<string>()
+			sensitive_paths(shapes, sens_root, "", 0, ref found)
+			k = 0
+			while k < found.length; k += 1 {
+				f.append_string_view("\top.sensitive(\{nomen_quote(found.at_or_panic(k))})\n")
 			}
 		}
 
@@ -713,6 +751,18 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 	i = 0
 	while i < message_ptrs.length; i += 1 {
 		c.append_string_view("\tc.config.message_pointers.push(\{nomen_quote(message_ptrs.at_or_panic(i))})\n")
+	}
+	emit_provider_errors(provider, ref c)
+	const ua = provider.field("user_agent")
+	if ua.is_object() {
+		const ua_env = env_text(ua.field("env"))
+		c.append_string_view("\tc.config.option(\"user_agent\", \{nomen_quote(ua.text_of("default"))}, \{nomen_quote(ua_env)}, false, false)\n")
+		c.append_string_view("\tc.config.user_agent_option = \"user_agent\"\n")
+		readme_options.append_string_view("| `user_agent` | \{ua_env} | default `\{ua.text_of("default")}` |\n")
+	}
+	const glue = provider.text_of("glue")
+	if glue == "glue/github.lua" {
+		c.append_string_view("\tc.config.github_rate_limit = true\n")
 	}
 	c.append_string_view("\treturn c\n}\n")
 

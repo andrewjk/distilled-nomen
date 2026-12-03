@@ -1702,7 +1702,6 @@ func neon_op_delete_neon_auth_o_auth_client = (out Operation) {
 func neon_op_delete_organization_spending_limit = (out Operation) {
 	var op = Operation("DeleteOrganizationSpendingLimit", "DELETE", "/organizations/{org_id}/billing/spending_limit")
 	op.member("org_id", "org_id", Bind.label, true, false)
-	op.raw_response = true
 	return op
 }
 
@@ -1797,7 +1796,6 @@ func neon_op_delete_project_branch_data_api = (out Operation) {
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("branch_id", "branch_id", Bind.label, true, false)
 	op.member("database_name", "database_name", Bind.label, true, false)
-	op.raw_response = true
 	return op
 }
 
@@ -2069,7 +2067,6 @@ func neon_op_get_neon_auth_email_provider = (out Operation) {
 	var op = Operation("GetNeonAuthEmailProvider", "GET", "/projects/{project_id}/branches/{branch_id}/auth/email_provider")
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("branch_id", "branch_id", Bind.label, true, false)
-	op.raw_response = true
 	return op
 }
 
@@ -2406,7 +2403,6 @@ func neon_op_grant_permission_to_project = (out Operation) {
 
 func neon_op_list_api_keys = (out Operation) {
 	var op = Operation("ListApiKeys", "GET", "/api_keys")
-	op.raw_response = true
 	return op
 }
 
@@ -2442,7 +2438,6 @@ func neon_op_list_neon_auth_o_auth_clients = (out Operation) {
 func neon_op_list_org_api_keys = (out Operation) {
 	var op = Operation("ListOrgApiKeys", "GET", "/organizations/{org_id}/api_keys")
 	op.member("org_id", "org_id", Bind.label, true, false)
-	op.raw_response = true
 	return op
 }
 
@@ -2748,7 +2743,6 @@ func neon_op_remove_organization_member = (out Operation) {
 	var op = Operation("RemoveOrganizationMember", "DELETE", "/organizations/{org_id}/members/{member_id}")
 	op.member("org_id", "org_id", Bind.label, true, false)
 	op.member("member_id", "member_id", Bind.label, true, false)
-	op.raw_response = true
 	return op
 }
 
@@ -2937,7 +2931,6 @@ func neon_op_set_snapshot_schedule = (out Operation) {
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("branch_id", "branch_id", Bind.label, true, false)
 	op.member("schedule", "schedule", Bind.body, true, false)
-	op.raw_response = true
 	return op
 }
 
@@ -2984,7 +2977,6 @@ func neon_op_transfer_projects_from_org_to_org = (out Operation) {
 	op.member("source_org_id", "source_org_id", Bind.label, true, false)
 	op.member("destination_org_id", "destination_org_id", Bind.body, true, false)
 	op.member("project_ids", "project_ids", Bind.body, true, false)
-	op.raw_response = true
 	var e_0 = error_def("UnprocessableEntity", BAD_REQUEST_ERROR, false, false)
 	var m_0_0 = Matcher()
 	m_0_0.status = 422
@@ -3051,7 +3043,6 @@ func neon_op_update_neon_auth_email_provider = (out Operation) {
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("branch_id", "branch_id", Bind.label, true, false)
 	op.member("body", "body", Bind.payload, true, false)
-	op.raw_response = true
 	return op
 }
 
@@ -3188,7 +3179,6 @@ func neon_op_update_project_branch_data_api = (out Operation) {
 	op.member("branch_id", "branch_id", Bind.label, true, false)
 	op.member("database_name", "database_name", Bind.label, true, false)
 	op.member("settings", "settings", Bind.body, false, false)
-	op.raw_response = true
 	return op
 }
 
