@@ -10,6 +10,7 @@ import Distilled::Archil
 import Distilled::Argocd
 import Distilled::Auth0
 import Distilled::Boat
+import Distilled::ClickHouseCloud::ApiKeys
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -141,4 +142,21 @@ pub func test_smoke_boat = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://boat.dev/api/v1/ci", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_clickhousecloud = (ref Tester t) {
+	var c = ClickHouseCloudApiKeys()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("key_id", "test_key_id")
+	c.set("key_secret", "test_key_secret")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	input.set("organizationId", Value.str("l1"))
+	const got = outcome(c.list_api_keys(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.clickhouse.cloud/v1/organizations/l1/keys", first_line(req))
+	t.expect(req.contains("authorization: Basic dGVzdF9rZXlfaWQ6dGVzdF9rZXlfc2VjcmV0\n"), "auth")
 }
