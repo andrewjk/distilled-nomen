@@ -14,6 +14,7 @@ import Distilled::Paypal::BillingSubscriptionsV1
 import Distilled::Plaid
 import Distilled::PlanetScale
 import Distilled::Polar
+import Distilled::Porkbun
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -206,4 +207,20 @@ pub func test_smoke_polar = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.polar.sh/v1/files/", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_porkbun = (ref Tester t) {
+	var c = Porkbun()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key", "test_api_key")
+	c.set("secret_api_key", "test_secret_api_key")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_ip(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.porkbun.com/api/json/v3/ip", first_line(req))
+	t.expect(req.contains("x-api-key: test_api_key\n"), "auth")
 }
