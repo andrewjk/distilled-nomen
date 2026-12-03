@@ -13,6 +13,7 @@ import Distilled::Meilisearch
 import Distilled::Mercury
 import Distilled::Metabase
 import Distilled::Modrinth
+import Distilled::MongodbAtlas
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -190,4 +191,18 @@ pub func test_smoke_modrinth = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.modrinth.com/v2/user", first_line(req))
 	t.expect(req.contains("authorization: test_api_key\n"), "auth")
+}
+
+pub func test_smoke_mongodbatlas = (ref Tester t) {
+	var c = MongodbAtlas()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("access_token", "test_access_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_system_status(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://cloud.mongodb.com/api/atlas/v2", first_line(req))
 }
