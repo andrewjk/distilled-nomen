@@ -13,6 +13,7 @@ import Distilled::Turbopuffer
 import Distilled::Turso
 import Distilled::Typesense
 import Distilled::Unkey
+import Distilled::Vanta::AuditorApi
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -187,5 +188,20 @@ pub func test_smoke_unkey = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.unkey.com/v2/liveness", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_vanta = (ref Tester t) {
+	var c = VantaAuditorApi()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key", "test_api_key")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_audits(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.vanta.com/audits", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
 }
