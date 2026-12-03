@@ -1,6 +1,7 @@
 #!/bin/sh
 # Port providers one by one: generate, type-check every namespace, refresh and run the
-# smoke tests, and commit each provider that passes. A provider that fails is moved to
+# smoke tests, and commit each provider that passes. SMOKE=0 skips running the smoke
+# tests (each run compiles the library, about a minute): run them per group afterwards. A provider that fails is moved to
 # $FAILED_DIR (default build/failed/) with its log, and the run goes on.
 #
 #   scripts/port.sh hetzner posthog ...
@@ -47,7 +48,7 @@ for pkg in "$@"; do
 			if [ "$first" \< "$hi" ] || [ "$first" = "$hi" ]; then echo "$f"; fi
 		fi
 	done)
-	if [ -n "$group" ] && grep -q "test_smoke_$(echo "$type" | tr 'A-Z' 'a-z') " "$group"; then
+	if [ "${SMOKE:-1}" = 1 ] && [ -n "$group" ] && grep -q "test_smoke_$(echo "$type" | tr 'A-Z' 'a-z') " "$group"; then
 		if ! nomen test -f "$(basename "$group" .test.nm)" >> "$log" 2>&1; then
 			rm -rf "$failed_dir/$type"
 			mv "$dir" "$failed_dir/$type"
