@@ -101,6 +101,12 @@ pub mv struct ProviderConfig {
 	pub var strip_nulls = false
 	/** Nested query values as `a[b]=1` (Stripe's `query_style = "brackets"`), else dotted. **/
 	pub var query_brackets = false
+	/** AWS (SigV4): `restJson1`, `awsJson1_0` or `awsJson1_1`; the signing name; the
+	 * endpoint prefix (`https://<prefix>.<region>.amazonaws.com`); awsJson's target prefix. **/
+	pub mv aws_protocol = ""
+	pub mv aws_signing_name = ""
+	pub mv aws_endpoint_prefix = ""
+	pub mv aws_target_prefix = ""
 	/** GraphQL providers: the endpoint path, its Accept header, the options that carry
 	 * credentials (one must be set, else `graphql_missing`) and the errors matched by
 	 * `errors[0].extensions.code` (and message). **/

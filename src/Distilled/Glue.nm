@@ -270,6 +270,21 @@ pub func glue_check = (ref Client c, ref Operation op, out ApiError?) {
 /** The base URL for `op`; `base` is the base URL option's value (maybe ""). **/
 pub func glue_base_url = (ref Client c, ref Operation op, view string base, out string ! CallError) {
 	const glue = c.config.glue.copy()
+	if glue == "aws" {
+		const endpoint = c.get("endpoint") ?? "".copy()
+		if endpoint.length > 0 {
+			return trim_slashes(endpoint)
+		}
+		var region = c.get("region") ?? "".copy()
+		if region.length == 0 {
+			region = "us-east-1".copy()
+		}
+		var domain = "amazonaws.com".copy()
+		if region.starts_with("cn-") {
+			domain = "amazonaws.com.cn".copy()
+		}
+		return "https://" + c.config.aws_endpoint_prefix + "." + region + "." + domain
+	}
 	if glue == "tencentcloud" {
 		// https://<service>.<root_domain>, or the endpoint option ({service} in it filled).
 		const endpoint = c.get("endpoint") ?? "".copy()
@@ -464,6 +479,10 @@ pub func glue_envelope = (ref Client c, ref FailureInfo info) {
 		cloudflare_envelope(ref info)
 		return
 	}
+	if glue == "aws" {
+		aws_envelope(ref info)
+		return
+	}
 	if glue == "tencentcloud" {
 		const e = info.body.field("Response").field("Error")
 		if e.is_object() {
@@ -629,9 +648,13 @@ func sort_names = (ref List<string> names) {
 	var i = 1
 	while i < names.length; i += 1 {
 		var j = i
-		while j > 0 && names.at_or_panic(j) < names.at_or_panic(j - 1); j -= 1 {
+		while j > 0; j -= 1 {
 			const a = names.at_or_panic(j).copy()
-			names.set_or_panic(j, names.at_or_panic(j - 1).copy())
+			const b = names.at_or_panic(j - 1).copy()
+			if !(a < b) {
+				break
+			}
+			names.set_or_panic(j, mv b)
 			names.set_or_panic(j - 1, mv a)
 		}
 	}
@@ -680,12 +703,26 @@ pub func glue_classify = (ref Client c, ref FailureInfo info, out ApiError?) {
 		}
 		return null
 	}
+	if glue == "aws" {
+		const e = aws_classify(ref info)
+		if e.tag.length == 0 {
+			return null
+		}
+		return e.deep_copy()
+	}
 	if glue == "tencentcloud" {
 		const e = tencent_classify(ref info)
 		if e.tag.length == 0 {
 			return null
 		}
 		return e.deep_copy()
+	}
+	if glue == "azure" {
+		// Unmapped 5xx are InternalServerError (the status map has the rest).
+		if info.status >= 500 && status_error(info.status).tag.length == 0 {
+			return builtin_error("InternalServerError", SERVER_ERROR, true, false)
+		}
+		return null
 	}
 	if glue == "cloudflare" {
 		const e = cloudflare_classify(ref info)
@@ -1013,6 +1050,14 @@ pub func glue_transform = (ref Client c, ref Operation op, Value body, out Value
 
 /** The provider's rewrite of an input before it is encoded. **/
 pub func glue_input = (ref Client c, ref Operation op, ref Value input) {
+	if c.config.glue == "azure" && input.is_object() && op.uri.contains("{subscriptionId}") {
+		// A {subscriptionId} the caller left out comes from subscription_id.
+		const absent = !input.has("subscriptionId") || input.text_of("subscriptionId").length == 0
+		const sub = c.get("subscription_id") ?? "".copy()
+		if absent && sub.length > 0 {
+			input.set("subscriptionId", Value.str(sub))
+		}
+	}
 	if c.config.glue == "scaleway" && input.is_object() {
 		// A {region} / {zone} label the caller left out comes from the option.
 		scaleway_locality(ref c, ref op, ref input, "region")
@@ -1233,6 +1278,9 @@ pub func glue_sign = (ref Client c, ref Operation op, ref HttpRequest req, out A
 	if c.config.glue == "tencentcloud" {
 		return tencent_sign(ref c, ref op, ref req)
 	}
+	if c.config.glue == "aws" {
+		return aws_sign(ref c, ref op, ref req)
+	}
 	return ApiError()
 }
 
@@ -1370,6 +1418,207 @@ func tencent_classify = (ref FailureInfo info, out ApiError) {
 		|| root == "UnsupportedOperation" || root == "UnsupportedProtocol" || root == "UnsupportedRegion"
 	if bad {
 		return builtin_error(root, BAD_REQUEST_ERROR, false, false)
+	}
+	return ApiError()
+}
+
+// ---------------------------------------------------------------------------------------
+// AWS: SigV4 signing, awsJson targets, error codes
+// ---------------------------------------------------------------------------------------
+
+// `HH:MM:SS` parts of Unix time `seconds` as `HHMMSS`.
+func utc_hms = (int seconds, out string) {
+	const day = seconds % 86400
+	return two_digits(day / 3600) + two_digits((day / 60) % 60) + two_digits(day % 60)
+}
+
+// RFC 3986 encoding of every byte but the unreserved ones (and `/` with `keep_slash`).
+func aws_encode = (view string s, bool keep_slash, out string) {
+	return percent_encode(s, keep_slash)
+}
+
+// The canonical query: pairs sorted by key, then value (both already percent-encoded
+// by the request builder; re-encoded strictly after decoding).
+func aws_canonical_query = (view string query, out string) {
+	if query.length == 0 {
+		return "".copy()
+	}
+	var pairs = List<string>()
+	var start = 0
+	const q = query.to_string()
+	var i = 0
+	while i <= q.length; i += 1 {
+		if i == q.length || q.char_code_at_or(i, 0) == 38 {
+			if i > start {
+				const part = q.substring(start, i)
+				const eq = part.index_of("=")
+				var k = part.copy()
+				var v = "".copy()
+				if eq >= 0 {
+					k = part.substring(0, eq)
+					v = part.substring(eq + 1, part.length)
+				}
+				pairs.push(aws_encode(percent_decode(k), false) + "=" + aws_encode(percent_decode(v), false))
+			}
+			start = i + 1
+		}
+	}
+	sort_names(ref pairs)
+	var sb = StringBuilder()
+	var j = 0
+	while j < pairs.length; j += 1 {
+		if j > 0 {
+			sb.append_string_view("&")
+		}
+		sb.append_string_view(pairs.at_or_panic(j))
+	}
+	return sb.to_string()
+}
+
+func aws_sign = (ref Client c, ref Operation op, ref HttpRequest req, out ApiError) {
+	const id = c.get("access_key_id") ?? "".copy()
+	const secret = c.get("secret_access_key") ?? "".copy()
+	if id.length == 0 || secret.length == 0 {
+		return config_error("access_key_id", "AWS: access_key_id and secret_access_key (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) are required")
+	}
+	var region = c.get("region") ?? "".copy()
+	if region.length == 0 {
+		region = "us-east-1".copy()
+	}
+	var now = c.glue_state.get_int("clock_s") ?? 0
+	if now <= 0 {
+		now = Time.now_unix() as int
+	}
+	const date = replace_all(utc_date(now), "-", "")
+	const amz_date = date + "T" + utc_hms(now) + "Z"
+	const proto = c.config.aws_protocol.copy()
+	if proto.starts_with("awsJson") {
+		req.method = "POST".copy()
+		var version = "1.1".copy()
+		if proto == "awsJson1_0" {
+			version = "1.0".copy()
+		}
+		req.headers.put("Content-Type", "application/x-amz-json-" + version)
+		req.headers.put("X-Amz-Target", c.config.aws_target_prefix + "." + op.name)
+		if req.body.length == 0 {
+			req.body = "{}".copy()
+		}
+	}
+	const parts = parse_url(req.url)
+	var host = parts.host.copy()
+	if (parts.secure && parts.port != 443) || (!parts.secure && parts.port != 80) {
+		host = host + ":\{parts.port}"
+	}
+	req.headers.put("X-Amz-Date", amz_date)
+	const token = c.get("session_token") ?? "".copy()
+	if token.length > 0 {
+		req.headers.put("X-Amz-Security-Token", token)
+	}
+	// Canonical URI: each segment of the (encoded) path encoded again; the query sorted.
+	var path = parts.target.copy()
+	var query = "".copy()
+	const qm = path.index_of("?")
+	if qm >= 0 {
+		query = path.substring(qm + 1, path.length)
+		path = path.substring(0, qm)
+	}
+	if path.length == 0 {
+		path = "/".copy()
+	}
+	const canonical_uri = aws_encode(path, true)
+	// Signed headers: host, x-amz-*, content-type, sorted by lowercase name.
+	var names = List<string>()
+	names.push("host".copy())
+	var h = 0
+	while h < req.headers.length(); h += 1 {
+		const n = req.headers.name_at(h).to_lowercase()
+		if n.starts_with("x-amz-") || n == "content-type" {
+			names.push(n.copy())
+		}
+	}
+	sort_names(ref names)
+	var canon_headers = StringBuilder()
+	var signed = StringBuilder()
+	var k = 0
+	while k < names.length; k += 1 {
+		const n = names.at_or_panic(k)
+		var v = host.copy()
+		if n != "host" {
+			v = (req.headers.get(n) ?? "".copy()).trim()
+		}
+		canon_headers.append_string_view(n + ":" + v + "\n")
+		if k > 0 {
+			signed.append_string_view(";")
+		}
+		signed.append_string_view(n)
+	}
+	const signed_headers = signed.to_string()
+	const canonical = req.method + "\n" + canonical_uri + "\n" + aws_canonical_query(query) + "\n"
+		+ canon_headers.to_string() + "\n" + signed_headers + "\n" + hex_of(Sha256.hash(req.body))
+	const service = c.config.aws_signing_name.copy()
+	const scope = date + "/" + region + "/" + service + "/aws4_request"
+	const to_sign = "AWS4-HMAC-SHA256\n" + amz_date + "\n" + scope + "\n" + hex_of(Sha256.hash(canonical))
+	const k_date = HmacSha256.sign("AWS4" + secret, date)
+	const k_region = HmacSha256.sign(k_date, region)
+	const k_service = HmacSha256.sign(k_region, service)
+	const k_signing = HmacSha256.sign(k_service, "aws4_request")
+	const signature = hex_of(HmacSha256.sign(k_signing, to_sign))
+	req.headers.put("Authorization", "AWS4-HMAC-SHA256 Credential=" + id + "/" + scope + ", SignedHeaders=" + signed_headers + ", Signature=" + signature)
+	return ApiError()
+}
+
+// The error code: X-Amzn-Errortype, else `__type` / `code`, without a namespace
+// (`aws.foo#Bar`) or a `:http://...` suffix; the message: `message` / `Message`.
+func aws_envelope = (ref FailureInfo info) {
+	var code = info.headers.get("x-amzn-errortype") ?? "".copy()
+	const b = info.body.deep_copy()
+	if code.length == 0 && b.kind_of("__type") == JsonKind.string {
+		code = b.text_of("__type")
+	}
+	if code.length == 0 && b.kind_of("code") == JsonKind.string {
+		code = b.text_of("code")
+	}
+	if code.length == 0 && b.kind_of("Code") == JsonKind.string {
+		code = b.text_of("Code")
+	}
+	const colon = code.index_of(":")
+	if colon >= 0 {
+		code = code.substring(0, colon)
+	}
+	const hash = code.index_of("#")
+	if hash >= 0 {
+		code = code.substring(hash + 1, code.length)
+	}
+	if code.length > 0 {
+		info.code = code.copy()
+	}
+	if b.kind_of("message") == JsonKind.string {
+		info.message = b.text_of("message")
+	}
+	if b.kind_of("Message") == JsonKind.string {
+		info.message = b.text_of("Message")
+	}
+}
+
+// AWS's common error codes (an empty tag: the operation's errors, then the status map).
+func aws_classify = (ref FailureInfo info, out ApiError) {
+	const code = info.code.copy()
+	const throttle = code == "ThrottlingException" || code == "Throttling" || code == "TooManyRequestsException"
+		|| code == "RequestLimitExceeded" || code == "ProvisionedThroughputExceededException"
+		|| code == "SlowDown" || code == "RequestThrottled" || code == "RequestThrottledException"
+	if throttle {
+		var e = builtin_error(code, THROTTLING_ERROR, true, true)
+		e.retry_after_ms = info.retry_after_ms
+		return e
+	}
+	const auth = code == "UnrecognizedClientException" || code == "InvalidSignatureException"
+		|| code == "ExpiredTokenException" || code == "AccessDeniedException"
+		|| code == "IncompleteSignature" || code == "MissingAuthenticationToken"
+	if auth {
+		return builtin_error(code, AUTH_ERROR, false, false)
+	}
+	if info.status >= 500 && status_error(info.status).tag.length == 0 {
+		return builtin_error("InternalServerError", SERVER_ERROR, true, false)
 	}
 	return ApiError()
 }

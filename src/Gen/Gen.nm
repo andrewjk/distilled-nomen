@@ -519,6 +519,12 @@ func emit_provider_extras = (Value provider, ref StringBuilder c) {
 		c.append_string_view("\tc.config.code_pointers.push(\"/Response/Error/Code\")\n")
 		c.append_string_view("\tc.config.message_pointers.push(\"/Response/Error/Message\")\n")
 	}
+	if provider.text_of("protocol") == "distilled.protocol.azure" {
+		// The ARM error envelope; `{subscriptionId}` from the option (Distilled/Glue.nm).
+		c.append_string_view("\tc.config.glue = \"azure\"\n")
+		c.append_string_view("\tc.config.code_pointers.push(\"/error/code\")\n")
+		c.append_string_view("\tc.config.message_pointers.push(\"/error/message\")\n")
+	}
 	if provider.text_of("protocol") == "distilled.protocol.cloudflare" {
 		// Cloudflare's v4 envelope and credentials: the hooks in Distilled/Glue.nm.
 		c.append_string_view("\tc.config.glue = \"cloudflare\"\n")
@@ -684,6 +690,23 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 			}
 		}
 	}
+	// AWS: the service's protocol (JSON ones only), signing name and endpoint prefix.
+	var aws_protocol = "".copy()
+	if provider.text_of("name") == "aws" {
+		if service_traits.has("aws.protocols#restJson1") {
+			aws_protocol = "restJson1".copy()
+		}
+		if service_traits.has("aws.protocols#awsJson1_1") {
+			aws_protocol = "awsJson1_1".copy()
+		}
+		if service_traits.has("aws.protocols#awsJson1_0") {
+			aws_protocol = "awsJson1_0".copy()
+		}
+		if aws_protocol.length == 0 {
+			res.message = "unsupported AWS protocol (query/XML)"
+			return res
+		}
+	}
 	var keyed = List<string>()
 	i = 0
 	while i < op_ids.length; i += 1 {
@@ -712,6 +735,11 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 		const traits = op.field("traits")
 		var http = traits.field("smithy.api#http")
 		const rpc_action = traits.field(rpc.text_of("trait"))
+		if !http.is_object() && aws_protocol.starts_with("awsJson") {
+			http = Value.object()
+			http.set("method", Value.str("POST"))
+			http.set("uri", Value.str("/"))
+		}
 		if !http.is_object() && rpc.is_object() && rpc_action.is_object() {
 			http = Value.object()
 			http.set("method", Value.str("POST"))
@@ -737,7 +765,16 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 
 		var f = StringBuilder()
 		f.append_string_view("func \{fname} = (out Operation) {\n")
-		f.append_string_view("\tvar op = Operation(\{nomen_quote(op_name)}, \{nomen_quote(http.text_of("method"))}, \{nomen_quote(http.text_of("uri"))})\n")
+		var uri = http.text_of("uri")
+		const api_version = http.text_of("apiVersion")
+		if provider.text_of("protocol") == "distilled.protocol.azure" && api_version.length > 0 && !uri.contains("api-version=") {
+			var sep = "?".copy()
+			if uri.contains("?") {
+				sep = "&".copy()
+			}
+			uri = uri + sep + "api-version=" + api_version
+		}
+		f.append_string_view("\tvar op = Operation(\{nomen_quote(op_name)}, \{nomen_quote(http.text_of("method"))}, \{nomen_quote(uri)})\n")
 		if rpc_action.is_object() {
 			f.append_string_view("\top.rpc_service = \{nomen_quote(rpc_action.text_of("service"))}\n")
 			f.append_string_view("\top.rpc_version = \{nomen_quote(rpc_action.text_of("version"))}\n")
@@ -792,6 +829,10 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 				case mt.has("smithy.api#httpQueryParams") {
 					bind = "Bind.query_params".copy()
 				}
+			}
+			if aws_protocol.starts_with("awsJson") {
+				bind = "Bind.body".copy()
+				wire = name.copy()
 			}
 			if mt.kind_of("com.cloudflare.protocols#deepQuery") == JsonKind.string {
 				bind = "Bind.query".copy()
@@ -894,8 +935,13 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 					emit_matcher(matchers.at(k), v, "\{e}_\{k}", ref f)
 				}
 			} else {
+				if aws_protocol.length > 0 {
+					f.append_string_view("\tvar m_\{v}_code = Matcher()\n")
+					f.append_string_view("\tm_\{v}_code.code = \{nomen_quote(tag)}\n")
+					f.append_string_view("\te_\{v}.matchers.push(mv m_\{v}_code)\n")
+				}
 				const status = et.field("smithy.api#httpError")
-				if status.is_number() {
+				if status.is_number() && aws_protocol.length == 0 {
 					f.append_string_view("\te_\{v}.matchers.push(status_matcher(\{status.as_int()}))\n")
 				}
 			}
@@ -1045,6 +1091,26 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 	}
 	emit_provider_errors(provider, ref c)
 	emit_provider_extras(provider, ref c)
+	if aws_protocol.length > 0 {
+		var signing = service_traits.field("aws.auth#sigv4").text_of("name")
+		var prefix_host = service_traits.field("aws.api#service").text_of("endpointPrefix")
+		if prefix_host.length == 0 {
+			prefix_host = signing.copy()
+		}
+		if signing.length == 0 {
+			signing = prefix_host.copy()
+		}
+		c.append_string_view("\tc.config.glue = \"aws\"\n")
+		c.append_string_view("\tc.config.aws_protocol = \{nomen_quote(aws_protocol)}\n")
+		c.append_string_view("\tc.config.aws_signing_name = \{nomen_quote(signing)}\n")
+		c.append_string_view("\tc.config.aws_endpoint_prefix = \{nomen_quote(prefix_host)}\n")
+		c.append_string_view("\tc.config.aws_target_prefix = \{nomen_quote(local_name(service_id))}\n")
+		c.append_string_view("\tc.config.option(\"access_key_id\", \"\", \"AWS_ACCESS_KEY_ID\", false, false)\n")
+		c.append_string_view("\tc.config.option(\"secret_access_key\", \"\", \"AWS_SECRET_ACCESS_KEY\", false, true)\n")
+		c.append_string_view("\tc.config.option(\"session_token\", \"\", \"AWS_SESSION_TOKEN\", false, true)\n")
+		c.append_string_view("\tc.config.option(\"region\", \"us-east-1\", \"AWS_REGION,AWS_DEFAULT_REGION\", false, false)\n")
+		c.append_string_view("\tc.config.option(\"endpoint\", \"\", \"AWS_ENDPOINT_URL\", false, false)\n")
+	}
 	const ua = provider.field("user_agent")
 	if ua.is_object() {
 		const ua_env = env_text(ua.field("env"))

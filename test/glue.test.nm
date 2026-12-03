@@ -418,3 +418,65 @@ pub func test_tencent = (ref Tester t) {
 	const odd = call_text(ref c, describe_op(), ref input)
 	t.expect(odd == "UnknownTencentCloudError 200: odd", odd)
 }
+
+func aws_client = (view string proto, view string signing, view string prefix, view string target, out Client) {
+	var c = glued_base("aws", "")
+	c.config.aws_protocol = proto.to_string()
+	c.config.aws_signing_name = signing.to_string()
+	c.config.aws_endpoint_prefix = prefix.to_string()
+	c.config.aws_target_prefix = target.to_string()
+	c.config.option("access_key_id", "", "", false, false)
+	c.config.option("secret_access_key", "", "", false, true)
+	c.config.option("session_token", "", "", false, true)
+	c.config.option("region", "us-east-1", "", false, false)
+	c.config.option("endpoint", "", "", false, false)
+	c.config.unknown_tag = "UnknownAwsError"
+	c.glue_state.set("clock_s", Value.int(1551113065))
+	c.set("access_key_id", "AKIDEXAMPLE")
+	c.set("secret_access_key", "SECRETKEY")
+	return c
+}
+
+pub func test_aws_json = (ref Tester t) {
+	var c = aws_client("awsJson1_0", "dynamodb", "dynamodb", "DynamoDB_20120810")
+	c.script.reply(200, "{\"TableNames\":[\"a\"]}")
+	c.script.reply(400, "{\"__type\":\"com.amazonaws.dynamodb.v20120810#ResourceNotFoundException\",\"message\":\"Requested resource not found\"}")
+	c.script.reply(400, "{\"__type\":\"com.amazon.coral.availability#ThrottlingException\",\"message\":\"Rate exceeded\"}")
+	var op = Operation("ListTables", "POST", "/")
+	op.member("Limit", "Limit", Bind.body, false, false)
+	op.has_body = true
+	var e = error_def("ResourceNotFoundException", NOT_FOUND_ERROR, false, false)
+	var m = Matcher()
+	m.code = "ResourceNotFoundException"
+	e.matchers.push(mv m)
+	op.error_def(mv e)
+	var input = Value.object()
+	input.set("Limit", Value.int(1))
+	const ok = call_text(ref c, op.deep_copy(), ref input)
+	t.expect(ok == "{\"TableNames\":[\"a\"]}", ok)
+	const req = last_request()
+	t.expect(first_line(req) == "POST https://dynamodb.us-east-1.amazonaws.com/", first_line(req))
+	t.expect(req.contains("x-amz-target: DynamoDB_20120810.ListTables\n"), req)
+	t.expect(req.contains("authorization: AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20190225/us-east-1/dynamodb/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-target, Signature=72cecbdf9e375f87020772d42f488e152f0cddd2ec9f044a879642702c855aa9\n"), req)
+	const missing = call_text(ref c, op.deep_copy(), ref input)
+	t.expect(missing == "ResourceNotFoundException 400: Requested resource not found", missing)
+	const slow = call_text(ref c, mv op, ref input)
+	t.expect(slow == "ThrottlingException 400: Rate exceeded", slow)
+}
+
+pub func test_aws_rest = (ref Tester t) {
+	var c = aws_client("restJson1", "lambda", "lambda", "AWSGirApiService")
+	c.set("region", "eu-west-1")
+	c.script.reply(200, "{\"FunctionName\":\"my fn\"}")
+	var op = Operation("GetFunction", "GET", "/2015-03-31/functions/{FunctionName}")
+	op.member("FunctionName", "FunctionName", Bind.label, true, false)
+	op.member("Qualifier", "Qualifier", Bind.query, false, false)
+	var input = Value.object()
+	input.set("FunctionName", Value.str("my fn"))
+	input.set("Qualifier", Value.str("v 1"))
+	const ok = call_text(ref c, mv op, ref input)
+	t.expect(ok == "{\"FunctionName\":\"my fn\"}", ok)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://lambda.eu-west-1.amazonaws.com/2015-03-31/functions/my%20fn?Qualifier=v%201", first_line(req))
+	t.expect(req.contains("Signature=c87dc3d6ae58d20b0a895d8881761ec45efd8940b8257001937f9bbc966331c0\n"), req)
+}
