@@ -51,7 +51,8 @@ def pick_operation(text):
     methods = {fn: name for name, fn in METHOD.findall(text)}
     best = None
     for fn, method, uri, body in OP.findall(text):
-        if method != "GET" or fn not in methods or "?" in uri:
+        static_query = uri.split("?", 1)[1] if "?" in uri else ""
+        if method != "GET" or fn not in methods or (static_query and not static_query.startswith("api-version=")):
             continue
         members = MEMBER.findall(body)
         if any(req == "true" and bind not in ("label",) for _, _, bind, req, _ in members):
