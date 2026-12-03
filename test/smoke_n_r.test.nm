@@ -4,6 +4,7 @@ import System
 import System::Test
 import Distilled
 import Distilled::NetBird
+import Distilled::Notion::AgentSkills
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -43,4 +44,19 @@ pub func test_smoke_netbird = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.netbird.io/api/peers", first_line(req))
 	t.expect(req.contains("authorization: test_api_token\n"), "auth")
+}
+
+pub func test_smoke_notion = (ref Tester t) {
+	var c = NotionAgentSkills()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_plugins(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.notion.com/v1/ai/plugins", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
