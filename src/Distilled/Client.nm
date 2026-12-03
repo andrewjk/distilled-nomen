@@ -196,7 +196,7 @@ pub mv struct ProviderConfig {
 		var tag = "".copy()
 		var i = 0
 		while i < self.status_codes.length; i += 1 {
-			if tag.length == 0 && self.status_codes.at_or_panic(i) == status {
+			if tag.length == 0 && self.status_codes.at(i) == status {
 				tag = self.status_tags.at_or_panic(i).copy()
 			}
 		}
@@ -332,7 +332,7 @@ pub mv struct Client {
 	pub func set = (ref self, view string name, view string value) {
 		var i = 0
 		while i < self.set_names.length; i += 1 {
-			if self.set_names.at_or_panic(i) == name {
+			if self.set_names.at(i) == name {
 				self.set_values.set_or_panic(i, value.to_string())
 				return
 			}
@@ -372,7 +372,7 @@ pub mv struct Client {
 	func raw_option = (ref self, view string name, out string?) {
 		var i = 0
 		while i < self.set_names.length; i += 1 {
-			if self.set_names.at_or_panic(i) == name {
+			if self.set_names.at(i) == name {
 				return self.set_values.at_or_panic(i).copy()
 			}
 		}
@@ -705,7 +705,7 @@ pub mv struct Client {
 			var done = false
 			var k = 0
 			while k < declared.length; k += 1 {
-				if declared.at_or_panic(k) == name {
+				if declared.at(k) == name {
 					done = true
 				}
 			}
@@ -1112,7 +1112,7 @@ pub mv struct Client {
 		var seen = false
 		var i = 0
 		while i < pages.seen.length; i += 1 {
-			if pages.seen.at_or_panic(i) == next {
+			if pages.seen.at(i) == next {
 				seen = true
 			}
 		}

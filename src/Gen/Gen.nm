@@ -211,14 +211,17 @@ func string_less = (view string a, view string b, out bool) {
 }
 
 // Whether `shapes[id]` or the member traits mark it sensitive.
-func is_sensitive = (Value shapes, Value member, out bool) {
+// (Through the shape index: taking `shapes` by value copied the whole model per member.)
+func is_sensitive = (ref ShapeIndex ix, Value member, out bool) {
 	const traits = member.field("traits")
 	if traits.has("smithy.api#sensitive") {
 		return true
 	}
-	const target = shapes.field(member.text_of("target"))
-	const target_traits = target.field("traits")
-	return target_traits.has("smithy.api#sensitive")
+	const n = ix.ids.get_or(member.text_of("target"), -1)
+	if n < 0 || n >= ix.nodes.length {
+		return false
+	}
+	return ix.nodes.at(n).sensitive
 }
 
 // What the sensitive-path walk needs of each shape, built once per model: walking the
@@ -238,7 +241,7 @@ mv struct ShapeIndex {
 	pub mv nodes = List<ShapeNode>()
 }
 
-func build_shape_index = (Value shapes, out ShapeIndex) {
+func build_shape_index = (ref Box<Value> shapes, out ShapeIndex) {
 	var ix = ShapeIndex()
 	var i = 0
 	while i < shapes.length(); i += 1 {
@@ -583,10 +586,19 @@ func emit_matcher = (Value m, view string error_var, view string var_name, ref S
  * Generate the client module for `model` (a parsed Smithy JSON model) with provider spec
  * `provider`. `type_name` is the client struct's name (`Neon`, `HetznerServers`).
  **/
-pub func generate = (Value model, Value provider, view string type_name, out GenResult) {
+pub func generate = (ref Value model, Value provider, view string type_name, out GenResult) {
 	var res = GenResult()
-	const shapes = model.field("shapes")
-	var shape_index = build_shape_index(shapes)
+	// `shapes` in place: `field` deep-copies, and a large model's copies took gigabytes.
+	if !model.has("shapes") {
+		model.set("shapes", Value.object())
+	}
+	const si = model.index_of("shapes")
+	if si < 0 || si >= model.items.length {
+		res.message = "no shapes"
+		return res
+	}
+	ref shapes = model.items.at_or_panic(si)
+	var shape_index = build_shape_index(ref shapes)
 	const tn = type_name.to_string()
 	const prefix = snake_case(tn)
 
@@ -656,7 +668,7 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		var taken = false
 		var u = 0
 		while u < used.length; u += 1 {
-			if used.at_or_panic(u) == method {
+			if used.at(u) == method {
 				taken = true
 			}
 		}
@@ -721,7 +733,7 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 				}
 			}
 			const required = mt.has("smithy.api#required")
-			const sensitive = is_sensitive(shapes, member)
+			const sensitive = is_sensitive(ref shape_index, member)
 			f.append_string_view("\top.member(\{nomen_quote(name)}, \{nomen_quote(wire)}, \{bind}, \{required}, \{sensitive})\n")
 		}
 
@@ -875,7 +887,7 @@ pub func generate = (Value model, Value provider, view string type_name, out Gen
 		var known = false
 		var k = 0
 		while k < option_names.length; k += 1 {
-			if option_names.at_or_panic(k) == name {
+			if option_names.at(k) == name {
 				known = true
 			}
 		}

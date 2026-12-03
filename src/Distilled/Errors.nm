@@ -371,7 +371,8 @@ func matches_expression = (ref Matcher m, ref FailureInfo info, out bool) {
 		if actual == null {
 			return false
 		}
-		if actual.as_string() != m.body_values.at_or_panic(i) {
+		const expected = m.body_values.at_or_panic(i)
+		if actual.as_string() != expected {
 			return false
 		}
 	}
