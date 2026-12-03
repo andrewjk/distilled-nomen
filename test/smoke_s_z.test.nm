@@ -7,6 +7,7 @@ import Distilled::S2::AccessTokens
 import Distilled::Sentry
 import Distilled::SpacetimeDB
 import Distilled::Squarespace
+import Distilled::Stackit::Alb
 import Distilled::Surrealdb
 import Distilled::Temporal
 import Distilled::TriggerDev
@@ -102,6 +103,23 @@ pub func test_smoke_squarespace = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.squarespace.com/v1/contacts", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_stackit = (ref Tester t) {
+	var c = StackitAlb()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("base_url", "https://smoke.test")
+	c.set("token", "test_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	input.set("region", Value.str("l1"))
+	const got = outcome(c.list_plans(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/v2/regions/l1/plans", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
 
 pub func test_smoke_surrealdb = (ref Tester t) {
