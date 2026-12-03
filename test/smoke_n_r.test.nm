@@ -16,6 +16,7 @@ import Distilled::PlanetScale
 import Distilled::Polar
 import Distilled::Porkbun
 import Distilled::Posthog::AccountRelationshipDefinitions
+import Distilled::Prisma
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -240,4 +241,19 @@ pub func test_smoke_posthog = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://us.posthog.com/api/projects/l1/account_relationship_definitions/", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_prisma = (ref Tester t) {
+	var c = Prisma()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_token", "test_api_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_me(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.prisma.io/v1/me", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_api_token\n"), "auth")
 }
