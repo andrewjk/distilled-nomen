@@ -1,0 +1,6 @@
+import System
+
+// The generator's entry point lands here in the next step.
+pub func main = (Init init) {
+	Console.write_line("usage: nomen run -- generate <model.json> <provider.json> <out dir>")
+}

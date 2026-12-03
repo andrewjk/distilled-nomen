@@ -1,0 +1,164 @@
+import System
+
+/**
+ * Where an input member goes in the request.
+ **/
+pub enum Bind {
+	/** A member of the JSON body (the default). **/
+	case body
+	/** A `{label}` in the URI. **/
+	case label
+	/** A query parameter. **/
+	case query
+	/** A request header. **/
+	case header
+	/** The whole body (`httpPayload`): a string is sent as is, anything else as JSON. **/
+	case payload
+	/** Query parameters from a map member (`httpQueryParams`). **/
+	case query_params
+}
+
+/**
+ * One member of an operation's input: its input key, its name on the wire and where it goes.
+ **/
+pub mv struct Member {
+	/** The key in the input `Value`. **/
+	pub mv string name
+	/** The JSON key, query parameter or header name. **/
+	pub mv string wire
+	pub var Bind bind
+	pub var bool required
+	pub var bool sensitive
+}
+
+/**
+ * Cursor pagination (Smithy's `paginated` trait). Tokens and items are dotted paths into
+ * the input and output (`"pagination.cursor"`).
+ **/
+pub mv struct Pagination {
+	pub var enabled = false
+	pub mv input_token = ""
+	pub mv output_token = ""
+	pub mv items = ""
+	pub mv page_size = ""
+}
+
+/**
+ * An operation, as data: what the generator emits for each operation in the model.
+ **/
+pub mv struct Operation {
+	pub mv name = ""
+	pub mv method = "GET"
+	/** The URI template, relative to the base URL (`/projects/{project_id}`). **/
+	pub mv uri = "/"
+	pub mv members = List<Member>()
+	/** Dotted paths of output members the model marks sensitive. **/
+	pub mv sensitive_output = List<string>()
+	/** The response body is returned as a string, not decoded. **/
+	pub var raw_response = false
+	/** Whether the input has body members (an empty body is then sent as `{}`). **/
+	pub var has_body = false
+	pub mv content_type = "application/json"
+	pub mv errors = List<ErrorDef>()
+	pub mv pagination = Pagination()
+
+	pub func #init = (ref self, view string name, view string method, view string uri) {
+		self.name = name.to_string()
+		self.method = method.to_string()
+		self.uri = uri.to_string()
+	}
+
+	/** Declare an input member. **/
+	pub func member = (
+		ref self,
+		view string name,
+		view string wire,
+		Bind bind,
+		bool required,
+		bool sensitive
+	) {
+		if bind == Bind.body || bind == Bind.payload {
+			self.has_body = true
+		}
+		self.members.push(Member(name.to_string(), wire.to_string(), bind, required, sensitive))
+	}
+
+	/** Declare a sensitive output path. **/
+	pub func sensitive = (ref self, view string path) {
+		self.sensitive_output.push(path.to_string())
+	}
+
+	/** Declare cursor pagination. **/
+	pub func paginate = (
+		ref self,
+		view string input_token,
+		view string output_token,
+		view string items,
+		view string page_size
+	) {
+		self.pagination.enabled = true
+		self.pagination.input_token = input_token.to_string()
+		self.pagination.output_token = output_token.to_string()
+		self.pagination.items = items.to_string()
+		self.pagination.page_size = page_size.to_string()
+	}
+
+	/** Declare an error the operation can return. **/
+	pub func error_def = (ref self, mv ErrorDef def) {
+		self.errors.push(mv def)
+	}
+
+	pub func deep_copy = (self, out Operation) {
+		var op = Operation(self.name, self.method, self.uri)
+		var i = 0
+		while i < self.members.length; i += 1 {
+			ref m = self.members.at(i)
+			op.members.push(Member(m.name.copy(), m.wire.copy(), m.bind, m.required, m.sensitive))
+		}
+		i = 0
+		while i < self.sensitive_output.length; i += 1 {
+			op.sensitive_output.push(self.sensitive_output.at_or_panic(i).copy())
+		}
+		op.raw_response = self.raw_response
+		op.has_body = self.has_body
+		op.content_type = self.content_type.copy()
+		i = 0
+		while i < self.errors.length; i += 1 {
+			ref e = self.errors.at(i)
+			op.errors.push(e.deep_copy())
+		}
+		op.pagination.enabled = self.pagination.enabled
+		op.pagination.input_token = self.pagination.input_token.copy()
+		op.pagination.output_token = self.pagination.output_token.copy()
+		op.pagination.items = self.pagination.items.copy()
+		op.pagination.page_size = self.pagination.page_size.copy()
+		return op
+	}
+}
+
+/**
+ * A declared error, built in one expression by generated code.
+ **/
+pub func error_def = (
+	view string tag,
+	int categories,
+	bool retryable,
+	bool throttling,
+	out ErrorDef
+) {
+	var d = ErrorDef()
+	d.tag = tag.to_string()
+	d.categories = categories
+	d.retryable = retryable
+	d.throttling = throttling
+	return d
+}
+
+/**
+ * A matcher on the status alone.
+ **/
+pub func status_matcher = (int status, out Matcher) {
+	var m = Matcher()
+	m.status = status
+	return m
+}

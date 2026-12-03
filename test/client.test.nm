@@ -1,0 +1,244 @@
+import Distilled
+import System
+import System::Test
+
+// A provider like Neon: bearer auth from an option with an env fallback.
+func make_client = (out Client) {
+	var c = Client()
+	c.config.title = "Test"
+	c.config.option("api_key", "", "TEST_API_KEY", true, true)
+	c.config.option("base_url", "https://api.example.com/v2", "TEST_BASE_URL", false, false)
+	c.config.auth = AuthKind.bearer
+	c.config.auth_option = "api_key"
+	c.config.unknown_tag = "UnknownTestError"
+	c.config.parse_tag = "TestParseError"
+	c.config.code_pointers.push("/code")
+	c.config.message_pointers.push("/message")
+	c.read_process_env = false
+	c.retry.base_ms = 0
+	c.retry.throttling_base_ms = 0
+	return c
+}
+
+func get_project_op = (out Operation) {
+	var op = Operation("GetProject", "GET", "/projects/{project_id}")
+	op.member("project_id", "project_id", Bind.label, true, false)
+	op.member("org_id", "org_id", Bind.query, false, false)
+	var nf = error_def("NotFound", NOT_FOUND_ERROR, false, false)
+	nf.matchers.push(status_matcher(404))
+	op.error_def(mv nf)
+	return op
+}
+
+func first_line = (view string s, out string) {
+	const t = s.to_string()
+	const nl = t.index_of("\n")
+	if nl < 0 {
+		return t
+	}
+	return t.substring(0, nl)
+}
+
+func last_request = (out string) {
+	if scripted_requests.length == 0 {
+		return ""
+	}
+	return scripted_requests.at_or_panic(scripted_requests.length - 1).copy()
+}
+
+pub func test_success = (ref Tester t) {
+	var c = make_client()
+	c.set("api_key", "k1")
+	var tr = ScriptedTransport()
+	tr.reply(200, "{\"project\":{\"id\":\"quiet-sun\"}}")
+	c.script = mv tr
+	c.scripted = true
+	var input = Value.object()
+	input.set("project_id", Value.str("quiet sun/1"))
+	input.set("org_id", Value.str("o&1"))
+	match c.call(ref input, get_project_op()) {
+		case .ok(v) {
+			t.expect(v.encode() == "{\"project\":{\"id\":\"quiet-sun\"}}", "output")
+		}
+		case .fail(e) {
+			t.fail("unexpected error")
+		}
+	}
+	const req = last_request()
+	t.expect(
+		first_line(req) == "GET https://api.example.com/v2/projects/quiet%20sun%2F1?org_id=o%261",
+		"url: \{first_line(req)}",
+	)
+	t.expect(req.contains("authorization: Bearer k1\n"), "bearer header")
+}
+
+func tag_of = (Value ! CallError r, out string) {
+	return match r {
+		case .ok(v) -> "ok"
+		case .fail(e) -> match e {
+			case .failed(info) -> info.tag + "/" + info.message + "/\{info.status}"
+		}
+	}
+}
+
+pub func test_errors = (ref Tester t) {
+	var c = make_client()
+	c.set("api_key", "k1")
+	var tr = ScriptedTransport()
+	tr.reply(404, "{\"message\":\"project not found\"}")
+	tr.reply(403, "{\"code\":\"E1\",\"message\":\"nope\"}")
+	tr.reply(418, "teapot")
+	c.script = mv tr
+	c.scripted = true
+	var input = Value.object()
+	input.set("project_id", Value.str("p1"))
+	t.expect(
+		tag_of(c.call(ref input, get_project_op())) == "NotFound/project not found/404",
+		"declared",
+	)
+	t.expect(tag_of(c.call(ref input, get_project_op())) == "Forbidden/nope/403", "status map")
+	t.expect(
+		tag_of(c.call(ref input, get_project_op())) == "UnknownTestError/HTTP 418/418",
+		"unknown",
+	)
+}
+
+pub func test_client_side_errors = (ref Tester t) {
+	var c = make_client()
+	var input = Value.object()
+	input.set("project_id", Value.str("p1"))
+	t.expect(
+		tag_of(c.call(
+			ref input,
+			get_project_op(),
+		)).starts_with("ConfigError/option api_key is required"),
+		"missing key",
+	)
+	c.set("api_key", "k1")
+	var empty = Value.object()
+	t.expect(
+		tag_of(c.call(
+			ref empty,
+			get_project_op(),
+		)) == "InvalidInput/missing required member project_id/0",
+		"missing label",
+	)
+	var dots = Value.object()
+	dots.set("project_id", Value.str(".."))
+	t.expect(
+		tag_of(c.call(ref dots, get_project_op())).starts_with("InvalidInput/label project_id"),
+		"dot label",
+	)
+}
+
+pub func test_env_fallback = (ref Tester t) {
+	var c = make_client()
+	var env = MapEnv()
+	env.put("TEST_API_KEY", "from-env")
+	env.put("TEST_BASE_URL", "http://localhost:9/")
+	c.env = mv env
+	var tr = ScriptedTransport()
+	tr.reply(200, "{}")
+	c.script = mv tr
+	c.scripted = true
+	var input = Value.object()
+	input.set("project_id", Value.str("p1"))
+	t.expect(tag_of(c.call(ref input, get_project_op())) == "ok", "ok")
+	const req = last_request()
+	t.expect(first_line(req) == "GET http://localhost:9/projects/p1", "env base url")
+	t.expect(req.contains("authorization: Bearer from-env\n"), "env key")
+}
+
+pub func test_retries = (ref Tester t) {
+	var c = make_client()
+	c.set("api_key", "k1")
+	var tr = ScriptedTransport()
+	tr.reply(503, "{}")
+	tr.fail("connection reset")
+	tr.reply(200, "{\"ok\":true}")
+	tr.reply(429, "{}")
+	tr.reply(429, "{}")
+	tr.reply(429, "{}")
+	tr.reply_with(429, "{}", "Retry-After", "120")
+	c.script = mv tr
+	c.scripted = true
+	var input = Value.object()
+	input.set("project_id", Value.str("p1"))
+	const before = scripted_requests.length
+	t.expect(tag_of(c.call(ref input, get_project_op())) == "ok", "retried to success")
+	t.expect(scripted_requests.length - before == 3, "three attempts")
+	t.expect(
+		tag_of(c.call(ref input, get_project_op())).starts_with("TooManyRequests/"),
+		"gives up after 2 retries",
+	)
+	t.expect(scripted_requests.length - before == 6, "three more attempts")
+	t.expect(
+		tag_of(c.call(ref input, get_project_op())).starts_with("TooManyRequests/"),
+		"long Retry-After stops",
+	)
+	t.expect(scripted_requests.length - before == 7, "no retry past the server hint cap")
+}
+
+pub func test_body_and_secrets = (ref Tester t) {
+	var c = make_client()
+	c.set("api_key", "k1")
+	var tr = ScriptedTransport()
+	tr.reply(200, "{\"id\":1,\"key\":\"s3cr3t\"}")
+	c.script = mv tr
+	c.scripted = true
+	var op = Operation("CreateApiKey", "POST", "/api_keys")
+	op.member("key_name", "key_name", Bind.body, true, false)
+	op.member("x_request", "X-Request", Bind.header, false, false)
+	op.sensitive("key")
+	var input = Value.object()
+	input.set("key_name", Value.str("ci"))
+	input.set("x_request", Value.str("r1"))
+	input.set("extra", Value.int(5))
+	match c.call(ref input, mv op) {
+		case .ok(v) {
+			t.expect(
+				v.to_debug_string() == "{\"id\":1,\"key\":\"<redacted>\"}",
+				"redacted: \{v.to_debug_string()}",
+			)
+			t.expect((v.get_str("key") ?? "") == "s3cr3t", "value still readable")
+		}
+		case .fail(e) {
+			t.fail("unexpected error")
+		}
+	}
+	const req = last_request()
+	t.expect(first_line(req) == "POST https://api.example.com/v2/api_keys", "url")
+	t.expect(req.ends_with("\n\n{\"key_name\":\"ci\",\"extra\":5}"), "body: \{req}")
+	t.expect(req.contains("x-request: r1\n"), "header member")
+}
+
+pub func test_pagination = (ref Tester t) {
+	var c = make_client()
+	c.set("api_key", "k1")
+	var tr = ScriptedTransport()
+	tr.reply(200, "{\"projects\":[{\"id\":1},{\"id\":2}],\"pagination\":{\"cursor\":\"c1\"}}")
+	tr.reply(200, "{\"projects\":[{\"id\":3}],\"pagination\":{\"cursor\":\"c1\"}}")
+	c.script = mv tr
+	c.scripted = true
+	var op = Operation("ListProjects", "GET", "/projects")
+	op.member("cursor", "cursor", Bind.query, false, false)
+	op.paginate("cursor", "pagination.cursor", "projects", "limit")
+	var input = Value.object()
+	var pages = pages_for(mv op, ref input)
+	match c.collect(ref pages, 0) {
+		case .ok(items) {
+			t.expect(
+				items.encode() == "[{\"id\":1},{\"id\":2},{\"id\":3}]",
+				"items: \{items.encode()}",
+			)
+		}
+		case .fail(e) {
+			t.fail("unexpected error")
+		}
+	}
+	t.expect(pages.done, "a repeated cursor ends the traversal")
+	t.expect(
+		first_line(last_request()) == "GET https://api.example.com/v2/projects?cursor=c1",
+		"cursor sent",
+	)
+}

@@ -1,0 +1,78 @@
+import System
+
+func url_hex = (int d, out char) {
+	if d < 10 {
+		return (48 + d) as char
+	}
+	return (55 + d) as char
+}
+
+/**
+ * Percent-encode `s` for a URL component: every byte outside RFC 3986's unreserved set
+ * (`A-Z a-z 0-9 - . _ ~`) becomes `%XX`. With `keep_slash`, `/` is kept (greedy labels).
+ **/
+pub func percent_encode = (view string s, bool keep_slash, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < s.length; i += 1 {
+		const c = s.char_code_at_or(i, 0)
+		const unreserved = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+		|| c == 45 || c == 46 || c == 95 || c == 126
+		if unreserved || (keep_slash && c == 47) {
+			sb.append(c as char)
+		} else {
+			const b = c & 255
+			sb.append('%')
+			sb.append(url_hex(b / 16))
+			sb.append(url_hex(b % 16))
+		}
+	}
+	return sb.to_string()
+}
+
+/**
+ * A query string under construction: `name=value` pairs, percent-encoded, in the order added.
+ **/
+pub mv struct Query {
+	pub mv parts = List<string>()
+
+	pub func add = (ref self, view string name, view string value) {
+		self.parts.push(percent_encode(name, false) + "=" + percent_encode(value, false))
+	}
+
+	/** `?a=1&b=2`, or "" when empty. **/
+	pub func to_string = (self, out string) {
+		if self.parts.length == 0 {
+			return ""
+		}
+		var sb = StringBuilder()
+		var i = 0
+		while i < self.parts.length; i += 1 {
+			if i == 0 {
+				sb.append('?')
+			} else {
+				sb.append('&')
+			}
+			sb.append_string_view(self.parts.at_or_panic(i))
+		}
+		return sb.to_string()
+	}
+}
+
+/**
+ * Join a base URL and a path, with exactly one `/` between them.
+ **/
+pub func join_url = (view string base, view string path, out string) {
+	var b = base.to_string()
+	while b.ends_with("/") {
+		b = b.substring(0, b.length - 1)
+	}
+	const p = path.to_string()
+	if p.length == 0 {
+		return b
+	}
+	if p.starts_with("/") {
+		return b + p
+	}
+	return b + "/" + p
+}

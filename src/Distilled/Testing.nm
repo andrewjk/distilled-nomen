@@ -1,0 +1,89 @@
+import System
+
+/**
+ * Every request a `ScriptedTransport` sent, as `"METHOD URL\n<headers>\n\n<body>"`, oldest
+ * first. Tests read and clear it.
+ **/
+pub var scripted_requests = List<string>()
+
+/**
+ * A transport that answers from a script instead of the network: each `send` returns the
+ * next queued response (a failure once the script runs out) and logs the request in
+ * `scripted_requests`.
+ *
+ * ```
+ * var t = ScriptedTransport()
+ * t.reply(200, "{\"ok\":true}")
+ * client.script = mv t
+ * client.scripted = true
+ * ```
+ **/
+pub mv struct ScriptedTransport {
+	pub mv responses = List<Box<HttpResponse>>()
+	pub var next = 0
+
+	/** Queue a response with this status and body (and `Content-Type: application/json`). **/
+	pub func reply = (ref self, int status, view string body) {
+		var r = HttpResponse()
+		r.ok = true
+		r.status = status
+		r.body = body.to_string()
+		r.headers.add("Content-Type", "application/json")
+		self.responses.push(Box<HttpResponse>(mv r))
+	}
+
+	/** Queue a response with one extra header. **/
+	pub func reply_with = (
+		ref self,
+		int status,
+		view string body,
+		view string header,
+		view string value
+	) {
+		var r = HttpResponse()
+		r.ok = true
+		r.status = status
+		r.body = body.to_string()
+		r.headers.add(header, value)
+		self.responses.push(Box<HttpResponse>(mv r))
+	}
+
+	/** Queue a transport failure (no response). **/
+	pub func fail = (ref self, view string why) {
+		var r = HttpResponse()
+		r.failure = why.to_string()
+		self.responses.push(Box<HttpResponse>(mv r))
+	}
+
+	pub func send = (ref self, ref HttpRequest req, out HttpResponse) {
+		var sb = StringBuilder()
+		sb.append_string_view(req.method)
+		sb.append(' ')
+		sb.append_string_view(req.url)
+		sb.append('\n')
+		var i = 0
+		while i < req.headers.length(); i += 1 {
+			sb.append_string_view(req.headers.name_at(i).to_lowercase())
+			sb.append_string_view(": ")
+			sb.append_string_view(req.headers.value_at(i))
+			sb.append('\n')
+		}
+		sb.append('\n')
+		sb.append_string_view(req.body)
+		scripted_requests.push(sb.to_string())
+		if self.next >= self.responses.length {
+			var none = HttpResponse()
+			none.failure = "the script has no more responses"
+			return none
+		}
+		ref b = self.responses.at_or_panic(self.next)
+		self.next += 1
+		var r = HttpResponse()
+		r.ok = b.ok
+		r.failure = b.failure.copy()
+		r.status = b.status
+		r.body = b.body.copy()
+		r.headers = b.headers.deep_copy()
+		return r
+	}
+}

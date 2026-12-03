@@ -1,0 +1,71 @@
+import Distilled
+import System
+import System::Test
+
+func round_trip = (string text, out string) {
+	const r = json_parse(text)
+	if !r.ok {
+		return "error: \{r.err.message} at \{r.err.position}"
+	}
+	return r.value.encode()
+}
+
+pub func test_scalars = (ref Tester t) {
+	t.expect(round_trip("null") == "null", "null")
+	t.expect(round_trip(" true ") == "true", "true")
+	t.expect(round_trip("-12.50e+3") == "-12.50e+3", "numbers keep their text")
+	t.expect(round_trip("12345678901234567890") == "12345678901234567890", "big ints pass through")
+}
+
+pub func test_strings = (ref Tester t) {
+	t.expect(round_trip("\"a\\\"b\\\\c\\/d\"") == "\"a\\\"b\\\\c/d\"", "escapes")
+	t.expect(round_trip("\"\\u00e9\"") == "\"é\"", "unicode escape")
+	t.expect(round_trip("\"\\ud83d\\ude00\"") == "\"😀\"", "surrogate pair")
+	t.expect(round_trip("\"\\u0001\"") == "\"\\u0001\"", "control characters re-escape")
+}
+
+pub func test_containers = (ref Tester t) {
+	t.expect(
+		round_trip("{ \"b\": 1, \"a\": [ ] , \"c\": {}}") == "{\"b\":1,\"a\":[],\"c\":{}}",
+		"order kept",
+	)
+	t.expect(round_trip("{\"a\":1,\"a\":2}") == "{\"a\":2}", "last duplicate wins")
+}
+
+pub func test_errors = (ref Tester t) {
+	t.expect(round_trip("{\"a\" 1}") == "error: expected ':' at 5", "missing colon")
+	t.expect(round_trip("[1,]") == "error: unexpected character at 3", "trailing comma")
+	t.expect(round_trip("\"abc") == "error: unterminated string at 4", "unterminated")
+	t.expect(
+		round_trip("1 2") == "error: unexpected text after the JSON value at 2",
+		"trailing text",
+	)
+	t.expect(round_trip("01") == "error: unexpected text after the JSON value at 1", "leading zero")
+}
+
+pub func test_access = (ref Tester t) {
+	const r = json_parse("{\"name\":\"x\",\"n\":42,\"ok\":true,\"page\":{\"cursor\":\"c1\"}}")
+	t.expect(r.ok, "parses")
+	t.expect((r.value.get_str("name") ?? "") == "x", "get_str")
+	t.expect((r.value.get_int("n") ?? 0) == 42, "get_int")
+	t.expect(r.value.get_bool("ok") ?? false, "get_bool")
+	t.expect(r.value.get_str("missing") == null, "missing")
+	const c = r.value.path("page.cursor")
+	t.expect(c != null, "path")
+	if c != null {
+		t.expect(c.as_string() == "c1", "path value")
+	}
+}
+
+pub func test_build_and_redact = (ref Tester t) {
+	var v = Value.object()
+	v.set("a", Value.int(1))
+	var key = Value.str("s3cr3t")
+	key.secret = true
+	v.set("key", mv key)
+	v.set("a", Value.str("replaced"))
+	t.expect(v.encode() == "{\"a\":\"replaced\",\"key\":\"s3cr3t\"}", "encode keeps secrets")
+	t.expect(v.to_debug_string() == "{\"a\":\"replaced\",\"key\":\"<redacted>\"}", "debug redacts")
+	v.remove("a")
+	t.expect(v.encode() == "{\"key\":\"s3cr3t\"}", "remove")
+}

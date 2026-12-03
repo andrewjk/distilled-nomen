@@ -1,0 +1,115 @@
+import System
+
+/**
+ * When and how long to retry. The default is Distilled's: transient errors only, at most 2
+ * retries, full-jitter backoff from 50 ms (1 s for throttling) capped at 20 s, a
+ * `Retry-After` as the minimum wait, and no retry when the server asks for more than 60 s.
+ **/
+pub struct RetryPolicy {
+	pub var max_retries = 2
+	pub var base_ms = 50
+	pub var throttling_base_ms = 1000
+	pub var cap_ms = 20000
+	/** A `Retry-After` longer than this stops retrying. **/
+	pub var server_hint_cap_ms = 60000
+	/** Retry only throttling errors (Distilled's `throttling` preset). **/
+	pub var throttling_only = false
+	/** The whole call, sleeps included, in milliseconds (0: none). **/
+	pub var deadline_ms = 0
+
+	/** No retries. **/
+	pub func none = (out RetryPolicy) {
+		var p = RetryPolicy()
+		p.max_retries = 0
+		return p
+	}
+
+	/** Retry throttling errors only, 1 s base, 5 s cap, without a retry limit: set a deadline. **/
+	pub func throttling = (out RetryPolicy) {
+		var p = RetryPolicy()
+		p.max_retries = 1000000
+		p.base_ms = 1000
+		p.cap_ms = 5000
+		p.throttling_only = true
+		return p
+	}
+
+	/** Retry every transient error, 1 s base, 5 s cap, without a retry limit: set a deadline. **/
+	pub func transient = (out RetryPolicy) {
+		var p = RetryPolicy()
+		p.max_retries = 1000000
+		p.base_ms = 1000
+		p.cap_ms = 5000
+		return p
+	}
+
+	/** Whether `e` should be retried at all under this policy. **/
+	pub func wants = (self, ApiError e, out bool) {
+		if self.throttling_only {
+			return e.is_throttling()
+		}
+		return e.is_transient()
+	}
+
+	/**
+	 * The upper bound of the jittered wait before retry `attempt` (0-based):
+	 * min(cap, base * 2^attempt).
+	 **/
+	pub func ceiling_ms = (self, int attempt, bool throttled, out int) {
+		var base = self.base_ms
+		if throttled {
+			base = self.throttling_base_ms
+		}
+		var wait = base
+		var i = 0
+		while i < attempt && wait < self.cap_ms; i += 1 {
+			wait = wait * 2
+		}
+		if wait > self.cap_ms {
+			wait = self.cap_ms
+		}
+		return wait
+	}
+}
+
+/**
+ * Parse a `Retry-After` header: delta seconds (`"120"`, `"1.5"`). Returns milliseconds, or
+ * -1 when absent or not a number. HTTP-date values are not read (FOLLOWUP in README).
+ **/
+pub func parse_retry_after = (view string value, out int) {
+	const s = value.to_string().trim()
+	if s.length == 0 {
+		return -1
+	}
+	var ms = 0
+	var i = 0
+	var digits = 0
+	while i < s.length; i += 1 {
+		const c = s.char_code_at_or(i, 0)
+		if c < 48 || c > 57 {
+			break
+		}
+		ms = ms * 10 + (c - 48)
+		digits += 1
+	}
+	if digits == 0 {
+		return -1
+	}
+	ms = ms * 1000
+	if i < s.length && s.char_code_at_or(i, 0) == 46 {
+		i += 1
+		var scale = 100
+		while i < s.length && scale > 0; i += 1 {
+			const c = s.char_code_at_or(i, 0)
+			if c < 48 || c > 57 {
+				return -1
+			}
+			ms += (c - 48) * scale
+			scale = scale / 10
+		}
+	}
+	if i < s.length {
+		return -1
+	}
+	return ms
+}

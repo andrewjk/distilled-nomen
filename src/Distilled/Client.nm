@@ -1,0 +1,628 @@
+import System
+
+/**
+ * How a provider authenticates. `bearer` sends `Authorization: Bearer <option>`, `header`
+ * sends `<header>: <option>`, `none` sends nothing.
+ **/
+pub enum AuthKind {
+	case none
+	case bearer
+	case header
+}
+
+/**
+ * A client option a provider declares (`api_key`, `base_url`, ...): its default, the
+ * environment variable it falls back to, and whether it is required or secret.
+ **/
+pub mv struct OptionDef {
+	pub mv name = ""
+	pub mv default_value = ""
+	pub mv env = ""
+	pub var required = false
+	pub var secret = false
+}
+
+/**
+ * What a generated client sets up once: the provider's options, base URL, auth and the
+ * tags of its catch-all errors.
+ **/
+pub mv struct ProviderConfig {
+	pub mv title = ""
+	pub mv options = List<OptionDef>()
+	/** The option holding the base URL. **/
+	pub mv base_url_option = "base_url"
+	pub var auth = AuthKind.none
+	/** The option holding the credential. **/
+	pub mv auth_option = ""
+	/** The header name for `AuthKind.header`. **/
+	pub mv auth_header = ""
+	pub mv unknown_tag = "UnknownError"
+	pub mv parse_tag = "ParseError"
+	/** JSON pointers to the error code and message in an error body, tried in order. **/
+	pub mv code_pointers = List<string>()
+	pub mv message_pointers = List<string>()
+	/** Headers sent on every request. **/
+	pub mv headers = Headers()
+
+	pub func option = (
+		ref self,
+		view string name,
+		view string default_value,
+		view string env,
+		bool required,
+		bool secret
+	) {
+		// Field by field: a nine-register auto-init miscompiles on aarch64 (FOLLOWUP.md).
+		var d = OptionDef()
+		d.name = name.to_string()
+		d.default_value = default_value.to_string()
+		d.env = env.to_string()
+		d.required = required
+		d.secret = secret
+		self.options.push(mv d)
+	}
+}
+
+/**
+ * The runtime half of every generated client: options, transport, retries, and the
+ * request/response cycle for an `Operation`.
+ *
+ * ```
+ * var neon = Neon()
+ * neon.client.set("api_key", "...")          // or NEON_API_KEY
+ * var input = Value.object()
+ * input.set("project_id", Value.str("quiet-sun"))
+ * match neon.get_project(ref input) {
+ *     case .ok(project) -> Console.write_line(project.encode())
+ *     case .fail(e) -> ...
+ * }
+ * ```
+ **/
+pub mv struct Client {
+	pub mv config = ProviderConfig()
+	/** Option values set explicitly (they win over the environment and defaults). **/
+	mv set_names = List<string>()
+	mv set_values = List<string>()
+	/**
+	 * When set, requests go to `script` instead of the network (tests, examples).
+	 **/
+	// Concrete fields rather than a `Transport` trait object: trait-typed and
+	// `Box<Trait>` fields are not supported yet (FOLLOWUP.md).
+	pub var scripted = false
+	pub mv script = ScriptedTransport()
+	/** Environment variables that win over the process environment. **/
+	pub mv env = MapEnv()
+	/** Whether options fall back to the process environment at all. **/
+	pub var read_process_env = true
+	mv process_env = ProcessEnv()
+	pub var retry = RetryPolicy()
+	pub mv user_agent = "distilled-nomen/0.1"
+	mv rng = Random()
+
+	/** Set option `name` (an unknown name is a `ConfigError` on the next call). **/
+	pub func set = (ref self, view string name, view string value) {
+		var i = 0
+		while i < self.set_names.length; i += 1 {
+			if self.set_names.at_or_panic(i) == name {
+				self.set_values.set_or_panic(i, value.to_string())
+				return
+			}
+		}
+		self.set_names.push(name.to_string())
+		self.set_values.push(value.to_string())
+	}
+
+	/** The value of option `name`: set, else its environment variable, else its default. **/
+	pub func get = (ref self, view string name, out string?) {
+		var i = 0
+		while i < self.set_names.length; i += 1 {
+			if self.set_names.at_or_panic(i) == name {
+				return self.set_values.at_or_panic(i).copy()
+			}
+		}
+		i = 0
+		while i < self.config.options.length; i += 1 {
+			ref d = self.config.options.at(i)
+			if d.name == name {
+				if d.env.length > 0 {
+					const var_name = d.env.copy()
+					var from_env = self.env.get(var_name)
+					if from_env == null && self.read_process_env {
+						from_env = self.process_env.get(var_name)
+					}
+					if from_env != null {
+						return from_env
+					}
+				}
+				if d.default_value.length > 0 {
+					return d.default_value.copy()
+				}
+				return null
+			}
+		}
+		return null
+	}
+
+	// Every required option, or the first missing one as a ConfigError.
+	func check_options = (ref self, out ApiError?) {
+		var i = 0
+		while i < self.config.options.length; i += 1 {
+			ref d = self.config.options.at(i)
+			if d.required {
+				const name = d.name.copy()
+				const env = d.env.copy()
+				const v = self.get(name)
+				if v == null {
+					var hint = "".copy()
+					if env.length > 0 {
+						hint = " (or set " + env + ")"
+					}
+					return config_error(name, "option " + name + " is required" + hint)
+				}
+			}
+		}
+		var j = 0
+		while j < self.set_names.length; j += 1 {
+			const n = self.set_names.at_or_panic(j)
+			var known = false
+			var k = 0
+			while k < self.config.options.length; k += 1 {
+				ref d = self.config.options.at(k)
+				if d.name == n {
+					known = true
+				}
+			}
+			if !known {
+				return config_error(n, "unknown option " + n)
+			}
+		}
+		return null
+	}
+
+	/**
+	 * Build the HTTP request for `op` from `input` (no I/O). A missing label or required
+	 * member is `InvalidInput`; a missing option is `ConfigError`.
+	 **/
+	pub func encode = (ref self, ref Operation op, ref Value input, out HttpRequest ! CallError) {
+		const missing = self.check_options()
+		if missing != null {
+			return .failed(missing.deep_copy())
+		}
+		if !input.is_object() && !input.is_null() {
+			return .failed(invalid_input("", "the input must be an object"))
+		}
+		var req = HttpRequest()
+		req.method = op.method.copy()
+		const base = self.get(self.config.base_url_option) ?? "".copy()
+		if base.length == 0 {
+			return .failed(config_error(self.config.base_url_option, "no base URL"))
+		}
+
+		// Labels: {name} and greedy {name+}.
+		var path = op.uri.copy()
+		var static_query = "".copy()
+		const q = path.index_of("?")
+		if q >= 0 {
+			static_query = path.substring(q + 1, path.length)
+			path = path.substring(0, q)
+		}
+		var query = Query()
+		var body = Value.object()
+		var payload_set = false
+		var payload = "".copy()
+		var i = 0
+		while i < op.members.length; i += 1 {
+			ref m = op.members.at(i)
+			const name = m.name.copy()
+			const wire = m.wire.copy()
+			const bind = m.bind
+			const present = input.has(name) && input.kind_of(name) != JsonKind.null
+			if m.required && !present && bind != Bind.body {
+				return .failed(invalid_input(name, "missing required member " + name))
+			}
+			if !present {
+				// An explicit null body member is sent as null (it clears a nullable field).
+				if bind == Bind.body && input.has(name) {
+					body.set(wire, Value())
+				}
+				continue
+			}
+			const v = input.get(name) ?? Value()
+			match bind {
+				case .label {
+					const text = v.as_string()
+					if text.length == 0 || text == "." || text == ".." {
+						return .failed(invalid_input(
+							name,
+							"label " + name + " is empty, '.' or '..'",
+						))
+					}
+					const greedy = "{" + wire + "+}"
+					if path.contains(greedy) {
+						path = path.replace_all(greedy, percent_encode(text, true))
+					} else {
+						path = path.replace_all("{" + wire + "}", percent_encode(text, false))
+					}
+				}
+				case .query {
+					if v.is_array() {
+						var j = 0
+						while j < v.length(); j += 1 {
+							query.add(wire, v.at(j).as_string())
+						}
+					} else {
+						query.add(wire, v.as_string())
+					}
+				}
+				case .query_params {
+					var j = 0
+					while j < v.length(); j += 1 {
+						query.add(v.key_at(j), v.at(j).as_string())
+					}
+				}
+				case .header {
+					const text = v.as_string()
+					if text.contains("\n") || text.contains("\r") {
+						return .failed(invalid_input(
+							name,
+							"header " + wire + " contains a newline",
+						))
+					}
+					req.headers.put(wire, text)
+				}
+				case .payload {
+					payload_set = true
+					if v.is_string() {
+						payload = v.as_string()
+					} else {
+						payload = v.encode()
+					}
+				}
+				case .body {
+					body.set(wire, v.deep_copy())
+				}
+			}
+		}
+		// Keys the model does not declare go in the body as given (as Distilled does).
+		var k = 0
+		while k < input.length(); k += 1 {
+			const key = input.key_at(k)
+			var declared = false
+			var j = 0
+			while j < op.members.length; j += 1 {
+				ref m = op.members.at(j)
+				if m.name == key {
+					declared = true
+				}
+			}
+			if !declared {
+				body.set(key, input.at(k))
+			}
+		}
+		if path.contains("{") {
+			const open = path.index_of("{")
+			const close = path.index_of_from("}", open)
+			var label = "?".copy()
+			if close > open {
+				label = path.substring(open + 1, close)
+			}
+			return .failed(invalid_input(label, "missing label " + label))
+		}
+
+		var url = join_url(base, path)
+		var qs = query.to_string()
+		if static_query.length > 0 {
+			if qs.length == 0 {
+				qs = "?" + static_query
+			} else {
+				qs = "?" + static_query + "&" + qs.substring(1, qs.length)
+			}
+		}
+		url = url + qs
+		req.url = mv url
+
+		if payload_set {
+			req.body = mv payload
+			req.headers.put("Content-Type", op.content_type)
+		} else {
+			const m = op.method.copy()
+			const wants_body = m == "POST" || m == "PUT" || m == "PATCH"
+			if body.length() > 0 || (wants_body && op.has_body) {
+				req.body = body.encode()
+				req.headers.put("Content-Type", "application/json")
+			}
+		}
+		req.headers.put("Accept", "application/json")
+		req.headers.put("User-Agent", self.user_agent)
+		var h = 0
+		while h < self.config.headers.length(); h += 1 {
+			req.headers.put(self.config.headers.name_at(h), self.config.headers.value_at(h))
+		}
+		match self.config.auth {
+			case .none {}
+			case .bearer {
+				const token = self.get(self.config.auth_option) ?? "".copy()
+				if token.length > 0 {
+					req.headers.put("Authorization", "Bearer " + token)
+				}
+			}
+			case .header {
+				const token = self.get(self.config.auth_option) ?? "".copy()
+				if token.length > 0 {
+					req.headers.put(self.config.auth_header, token)
+				}
+			}
+		}
+		return req
+	}
+
+	/**
+	 * Turn a response into the operation's output, or its error.
+	 **/
+	pub func decode = (ref self, ref Operation op, ref HttpResponse res, out Value ! CallError) {
+		if !res.ok {
+			var e = make_error("TransportError", NETWORK_ERROR, res.failure)
+			e.retryable = true
+			return .failed(mv e)
+		}
+		if res.status >= 200 && res.status < 300 {
+			if op.raw_response {
+				return Value.str(res.body)
+			}
+			if res.body.trim().length == 0 {
+				return Value.object()
+			}
+			const parsed = json_parse(res.body)
+			if !parsed.ok {
+				if op.sensitive_output.length > 0 {
+					var e = make_error(
+						self.config.parse_tag,
+						PARSE_ERROR,
+						"the response is not JSON: " + parsed.err.message,
+					)
+					e.status = res.status
+					return .failed(mv e)
+				}
+				// Lenient, as Distilled: a non-JSON success body is returned as a string.
+				return Value.str(res.body)
+			}
+			var output = parsed.value.deep_copy()
+			var i = 0
+			while i < op.sensitive_output.length; i += 1 {
+				mark_secret(ref output, op.sensitive_output.at_or_panic(i))
+			}
+			return output
+		}
+		return .failed(self.failure(ref op, ref res))
+	}
+
+	// The error for a non-2xx response: a declared error, else the status map, else the
+	// provider's unknown error.
+	func failure = (ref self, ref Operation op, ref HttpResponse res, out ApiError) {
+		var info = FailureInfo()
+		info.status = res.status
+		info.headers = res.headers.deep_copy()
+		const parsed = json_parse(res.body)
+		if parsed.ok {
+			info.body = parsed.value.deep_copy()
+		} else {
+			info.body = Value.str(res.body)
+		}
+		info.code = envelope_text(info.body, ref self.config.code_pointers, true)
+		info.message = envelope_text(info.body, ref self.config.message_pointers, false)
+		const ra = res.headers.get("retry-after") ?? "".copy()
+		info.retry_after_ms = parse_retry_after(ra)
+
+		var e = make_error("", 0, "")
+		const declared = match_declared(ref op.errors, ref info)
+		if declared != null {
+			e = declared.deep_copy()
+		} else {
+			e = status_error(res.status)
+			if e.tag.length == 0 {
+				e.tag = self.config.unknown_tag.copy()
+			}
+		}
+		e.status = res.status
+		e.code = info.code.copy()
+		if info.message.length > 0 {
+			e.message = info.message.copy()
+		} else {
+			e.message = "HTTP \{res.status}"
+		}
+		e.body = info.body.deep_copy()
+		e.headers = info.headers.deep_copy()
+		if e.retryable {
+			e.retry_after_ms = info.retry_after_ms
+		}
+		return e
+	}
+
+	/**
+	 * Send `op` with `input`: encode, send, decode, retrying transient failures per the
+	 * retry policy.
+	 **/
+	pub func call = (ref self, ref Value input, mv Operation op, out Value ! CallError) {
+		var req = self.encode(ref op, ref input)!
+		const started = Time.now_ms()
+		var attempt = 0
+		while true {
+			var res = HttpResponse()
+			if self.scripted {
+				res = self.script.send(ref req)
+			} else {
+				var socket = SocketTransport()
+				res = socket.send(ref req)
+			}
+			var result = self.decode(ref op, ref res)
+			// Arms assign, and the returns come after the match: returning from inside an
+			// arm of a match on an mv Result in a loop double-frees on aarch64 (FOLLOWUP.md).
+			var succeeded = false
+			var output = Value()
+			var e = ApiError()
+			match result {
+				case .ok(v) {
+					succeeded = true
+					output = v.deep_copy()
+				}
+				case .fail(err) {
+					e = match err {
+						case .failed(info) -> info.deep_copy()
+					}
+				}
+			}
+			if succeeded {
+				return output
+			}
+			if attempt >= self.retry.max_retries || !self.retry.wants(e) {
+				return .failed(mv e)
+			}
+			if e.retry_after_ms > self.retry.server_hint_cap_ms {
+				return .failed(mv e)
+			}
+			const ceiling = self.retry.ceiling_ms(attempt, e.is_throttling())
+			var wait = 0
+			if ceiling > 0 {
+				wait = self.rng.below(ceiling as uint64) as int
+			}
+			if e.retry_after_ms > wait {
+				wait = e.retry_after_ms
+			}
+			if self.retry.deadline_ms > 0 {
+				const spent = (Time.now_ms() - started) as int
+				if spent + wait >= self.retry.deadline_ms {
+					return .failed(mv e)
+				}
+			}
+			if wait > 0 {
+				Time.sleep_ms(wait as uint64)
+			}
+			attempt += 1
+		}
+		return .failed(make_error("SdkError", 0, "unreachable"))
+	}
+
+	/**
+	 * The next page of a paginated operation (see `Pages`). Sets `pages.done` when the
+	 * response has no further cursor (absent, null, "" or one already seen).
+	 **/
+	pub func next_page = (ref self, ref Pages pages, out Value ! CallError) {
+		if pages.done {
+			return .failed(make_error("SdkError", 0, "the pages are exhausted"))
+		}
+		var input = pages.input.deep_copy()
+		var op = pages.op.deep_copy()
+		const page = self.call(ref input, mv op)!
+		const next = page.path_text(pages.op.pagination.output_token)
+		var seen = false
+		var i = 0
+		while i < pages.seen.length; i += 1 {
+			if pages.seen.at_or_panic(i) == next {
+				seen = true
+			}
+		}
+		if next.length == 0 || seen {
+			pages.done = true
+		} else {
+			pages.seen.push(next.copy())
+			pages.input.set(pages.op.pagination.input_token, Value.str(next))
+		}
+		return page
+	}
+
+	/**
+	 * Every item across the remaining pages, as one array, stopping after `limit` items
+	 * (0: no limit).
+	 **/
+	pub func collect = (ref self, ref Pages pages, int limit, out Value ! CallError) {
+		var items = Value.array()
+		while !pages.done {
+			const page = self.next_page(ref pages)!
+			const list = page.path(pages.op.pagination.items) ?? Value.array()
+			var i = 0
+			while i < list.length(); i += 1 {
+				if limit > 0 && items.length() >= limit {
+					pages.done = true
+					return items
+				}
+				items.push(list.at(i))
+			}
+		}
+		return items
+	}
+}
+
+/**
+ * A paginated traversal: the operation and the input for the next page. Generated clients
+ * return one from `<op>_pages`; `client.next_page` and `client.collect` advance it.
+ **/
+pub mv struct Pages {
+	pub mv op = Operation("", "GET", "/")
+	pub mv Value input = Value.object()
+	pub var done = false
+	mv seen = List<string>()
+}
+
+/**
+ * Start a traversal of `op` from `input` (the first page's input).
+ **/
+// A free function rather than a `Pages` #init: the custom #init (`mv Operation op,
+// ref Value input`) crashed on aarch64 (FOLLOWUP.md).
+pub func pages_for = (mv Operation op, ref Value input, out Pages) {
+	var p = Pages()
+	p.op = mv op
+	p.input = input.deep_copy()
+	return p
+}
+
+// Mark the value at dotted `path` (through arrays) as secret.
+func mark_secret = (ref Value v, view string path) {
+	const p = path.to_string()
+	if p.length == 0 {
+		v.secret = true
+		return
+	}
+	if v.is_array() {
+		var i = 0
+		while i < v.items.length; i += 1 {
+			ref b = v.items.at_or_panic(i)
+			b.mark_path(p)
+		}
+		return
+	}
+	var head = p.copy()
+	var rest = "".copy()
+	const dot = p.index_of(".")
+	if dot >= 0 {
+		head = p.substring(0, dot)
+		rest = p.substring(dot + 1, p.length)
+	}
+	const at = v.index_of(head)
+	if at < 0 {
+		return
+	}
+	ref b = v.items.at_or_panic(at)
+	b.mark_path(rest)
+}
+
+extend struct Value {
+	// Mark the value at dotted `path` (through arrays) as secret.
+	internal func mark_path = (ref self, view string path) {
+		mark_secret(ref self, path)
+	}
+}
+
+// The first pointer that names a string (or, for codes, a number) in the error body.
+func envelope_text = (Value body, ref List<string> pointers, bool numbers, out string) {
+	var i = 0
+	while i < pointers.length; i += 1 {
+		const p = pointers.at_or_panic(i)
+		if p.starts_with("/") {
+			const text = body.pointer_text(p, 1, numbers)
+			if text.length > 0 {
+				return text
+			}
+		}
+	}
+	return "".copy()
+}

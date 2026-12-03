@@ -1,0 +1,12 @@
+distilled-nomen
+
+This product is derived from Distilled (https://github.com/alchemy-run/distilled),
+Copyright 2026 Functionless Corp., licensed under the Apache License, Version 2.0,
+and follows the design of distilled-lua (https://github.com/dmmulroy/distilled-lua),
+Copyright 2026 Dillon Mulroy, licensed under the Apache License, Version 2.0.
+
+- The runtime in src/Distilled/ is a Nomen port of the behaviour of Distilled's
+  TypeScript runtime (packages/core), by way of distilled-lua's runtime.
+- models/ holds output of Distilled's converter and patches; the clients under
+  src/Distilled/<Provider>/ are generated from it. The underlying API descriptions
+  are published by each provider.

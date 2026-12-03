@@ -1,0 +1,6 @@
+{
+	"name": "Distilled",
+	// `nomen run` runs the generator (src/main.nm); as a dependency, main is dropped and
+	// the runtime is `import Distilled` with each client at `import Distilled::<Provider>`.
+	"entry": "src/main.nm"
+}

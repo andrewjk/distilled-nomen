@@ -1,0 +1,7 @@
+build/
+.nomen/
+# Reference checkouts (distilled-lua) cloned for porting; not part of the package.
+ref/
+# Models synced from vendor/distilled (only models/neon is committed).
+models/*
+!models/neon/

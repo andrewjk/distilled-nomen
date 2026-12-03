@@ -1,0 +1,396 @@
+import System
+
+// Distilled's sixteen error categories (category.ts), as bits of `ApiError.categories`.
+pub const AUTH_ERROR = 1
+pub const BAD_REQUEST_ERROR = 2
+pub const CONFLICT_ERROR = 4
+pub const NOT_FOUND_ERROR = 8
+pub const QUOTA_ERROR = 16
+pub const SERVER_ERROR = 32
+pub const THROTTLING_ERROR = 64
+pub const NETWORK_ERROR = 128
+pub const PARSE_ERROR = 256
+pub const CONFIGURATION_ERROR = 512
+pub const TIMEOUT_ERROR = 1024
+pub const RETRYABLE_ERROR = 2048
+pub const LOCKED_ERROR = 4096
+pub const ABORTED_ERROR = 8192
+pub const ALREADY_EXISTS_ERROR = 16384
+pub const DEPENDENCY_VIOLATION_ERROR = 32768
+
+/**
+ * The category bit for a category name (`"AuthError"`), or 0 for an unknown name.
+ **/
+pub func category_bit = (view string name, out int) {
+	const n = name.to_string()
+	return match n {
+		case "AuthError" -> AUTH_ERROR
+		case "BadRequestError" -> BAD_REQUEST_ERROR
+		case "ConflictError" -> CONFLICT_ERROR
+		case "NotFoundError" -> NOT_FOUND_ERROR
+		case "QuotaError" -> QUOTA_ERROR
+		case "ServerError" -> SERVER_ERROR
+		case "ThrottlingError" -> THROTTLING_ERROR
+		case "NetworkError" -> NETWORK_ERROR
+		case "ParseError" -> PARSE_ERROR
+		case "ConfigurationError" -> CONFIGURATION_ERROR
+		case "TimeoutError" -> TIMEOUT_ERROR
+		case "RetryableError" -> RETRYABLE_ERROR
+		case "LockedError" -> LOCKED_ERROR
+		case "AbortedError" -> ABORTED_ERROR
+		case "AlreadyExistsError" -> ALREADY_EXISTS_ERROR
+		case "DependencyViolationError" -> DEPENDENCY_VIOLATION_ERROR
+		case _ -> 0
+	}
+}
+
+/**
+ * A failed call. Errors are values: every operation returns its output or one of these.
+ *
+ * `tag` names the error: one the operation declares in the model (`"NotFound"`), a
+ * built-in from the status map (`"TooManyRequests"`), or `ConfigError`, `InvalidInput`,
+ * `TransportError`, the provider's unknown tag (`UnknownNeonError`) or parse tag
+ * (`NeonParseError`). `categories` is a set of category bits (`AUTH_ERROR`, ...).
+ **/
+pub mv struct ApiError {
+	pub mv tag = ""
+	pub mv message = ""
+	pub var categories = 0
+	pub var retryable = false
+	pub var throttling = false
+	/** The HTTP status, or 0 when no response arrived. **/
+	pub var status = 0
+	/** The provider's error code from the body, or "" when it had none. **/
+	pub mv code = ""
+	/** The parsed error body (a string value when it was not JSON). **/
+	pub mv body = Value()
+	pub mv headers = Headers()
+	/** The server's `Retry-After`, in milliseconds (-1: none). **/
+	pub var retry_after_ms = -1
+	/** The option (`ConfigError`) or member (`InvalidInput`) at fault. **/
+	pub mv key = ""
+
+	pub func has_category = (self, int bit, out bool) => (self.categories & bit) != 0
+
+	pub func is_tag = (self, view string t, out bool) => self.tag == t.to_string()
+
+	/** Whether the default retry policy retries it (Distilled's isTransientError). **/
+	pub func is_transient = (self, out bool) {
+		return self.retryable || (self.categories & (NETWORK_ERROR | TIMEOUT_ERROR)) != 0
+	}
+
+	/** Distilled's isThrottling. **/
+	pub func is_throttling = (self, out bool) {
+		if self.retryable {
+			return self.throttling
+		}
+		return (self.categories & THROTTLING_ERROR) != 0
+	}
+
+	/** `"Tag: message"`. **/
+	pub func to_string = (self, out string) {
+		return self.tag + ": " + self.message
+	}
+
+	pub func deep_copy = (self, out ApiError) {
+		var e = ApiError()
+		e.tag = self.tag.copy()
+		e.message = self.message.copy()
+		e.categories = self.categories
+		e.retryable = self.retryable
+		e.throttling = self.throttling
+		e.status = self.status
+		e.code = self.code.copy()
+		e.body = self.body.deep_copy()
+		e.headers = self.headers.deep_copy()
+		e.retry_after_ms = self.retry_after_ms
+		e.key = self.key.copy()
+		return e
+	}
+}
+
+/**
+ * The error side of every operation: `out Value ! CallError`.
+ **/
+pub mv error CallError {
+	case failed(ApiError info)
+}
+
+/**
+ * An error with just a tag, categories and message (used for client-side failures).
+ **/
+pub func make_error = (view string tag, int categories, view string message, out ApiError) {
+	var e = ApiError()
+	e.tag = tag.to_string()
+	e.categories = categories
+	e.message = message.to_string()
+	return e
+}
+
+/** A `ConfigError` naming the option `key`. **/
+pub func config_error = (view string key, view string message, out ApiError) {
+	var e = make_error("ConfigError", CONFIGURATION_ERROR, message)
+	e.key = key.to_string()
+	return e
+}
+
+/** An `InvalidInput` naming the input member at fault. **/
+pub func invalid_input = (view string member, view string message, out ApiError) {
+	var e = make_error("InvalidInput", BAD_REQUEST_ERROR, message)
+	e.key = member.to_string()
+	return e
+}
+
+/**
+ * One way to recognise a declared error in a failed response (Distilled's ErrorMatcher).
+ * Every constraint given must hold; a matcher with none matches nothing. `status` 0 and an
+ * empty `code`/`message` mean "unconstrained". `message` is a substring test.
+ **/
+pub mv struct Matcher {
+	pub var status = 0
+	pub mv code = ""
+	pub mv message = ""
+	/** Body constraints: a JSON pointer (`/error/type`) and the expected text. **/
+	pub mv body_pointers = List<string>()
+	pub mv body_values = List<string>()
+
+	pub func specificity = (self, out int) {
+		var n = self.body_pointers.length
+		if self.status != 0 {
+			n += 1
+		}
+		if self.code.length > 0 {
+			n += 1
+		}
+		if self.message.length > 0 {
+			n += 1
+		}
+		return n
+	}
+
+	pub func deep_copy = (self, out Matcher) {
+		var m = Matcher()
+		m.status = self.status
+		m.code = self.code.copy()
+		m.message = self.message.copy()
+		var i = 0
+		while i < self.body_pointers.length; i += 1 {
+			m.body_pointers.push(self.body_pointers.at_or_panic(i).copy())
+			m.body_values.push(self.body_values.at_or_panic(i).copy())
+		}
+		return m
+	}
+}
+
+/**
+ * An error an operation declares: its tag, categories, retry marks and matchers.
+ **/
+pub mv struct ErrorDef {
+	pub mv tag = ""
+	pub var categories = 0
+	pub var retryable = false
+	pub var throttling = false
+	pub mv matchers = List<Matcher>()
+
+	pub func deep_copy = (self, out ErrorDef) {
+		var d = ErrorDef()
+		d.tag = self.tag.copy()
+		d.categories = self.categories
+		d.retryable = self.retryable
+		d.throttling = self.throttling
+		var i = 0
+		while i < self.matchers.length; i += 1 {
+			ref m = self.matchers.at(i)
+			d.matchers.push(m.deep_copy())
+		}
+		return d
+	}
+}
+
+// A built-in error class instance.
+func builtin_error = (
+	view string tag,
+	int categories,
+	bool retryable,
+	bool throttling,
+	out ApiError
+) {
+	var e = ApiError()
+	e.tag = tag.to_string()
+	e.categories = categories
+	e.retryable = retryable
+	e.throttling = throttling
+	return e
+}
+
+/**
+ * The built-in error for an HTTP status (Distilled's HTTP_STATUS_MAP), or an error with an
+ * empty tag when the status has none.
+ **/
+// Each case returns: assigning a local's string field inside a `switch` case miscompiles
+// on aarch64 (the local is addressed as a global symbol; FOLLOWUP.md).
+pub func status_error = (int status, out ApiError) {
+	return match status {
+		case 400 -> builtin_error("BadRequest", BAD_REQUEST_ERROR, false, false)
+		case 401 -> builtin_error("Unauthorized", AUTH_ERROR, false, false)
+		case 403 -> builtin_error("Forbidden", AUTH_ERROR, false, false)
+		case 404 -> builtin_error("NotFound", NOT_FOUND_ERROR, false, false)
+		case 408, 504 -> builtin_error("GatewayTimeout", SERVER_ERROR, true, false)
+		case 409 -> builtin_error("Conflict", CONFLICT_ERROR, false, false)
+		case 422 -> builtin_error("UnprocessableEntity", BAD_REQUEST_ERROR, false, false)
+		case 423 -> builtin_error("Locked", LOCKED_ERROR, true, false)
+		case 429 -> builtin_error("TooManyRequests", THROTTLING_ERROR, true, true)
+		case 500 -> builtin_error("InternalServerError", SERVER_ERROR, true, false)
+		case 502 -> builtin_error("BadGateway", SERVER_ERROR, true, false)
+		case 503 -> builtin_error("ServiceUnavailable", SERVER_ERROR, true, false)
+		case _ -> ApiError()
+	}
+}
+
+/** Distilled's RETRYABLE_HTTP_STATUSES. **/
+pub func is_retryable_status = (int status, out bool) {
+	return status == 408 || status == 423 || status == 429 || status == 500 || status == 502
+	|| status == 503 || status == 504
+}
+
+/**
+ * The value at JSON pointer `pointer` (`/a/0/b`) in `v`, or null.
+ **/
+pub func at_pointer = (Value v, view string pointer, out Value?) {
+	const p = pointer.to_string()
+	if p.length == 0 {
+		return v.deep_copy()
+	}
+	if !p.starts_with("/") {
+		return null
+	}
+	return v.pointer_from(p, 1)
+}
+
+extend struct Value {
+	// The value at the rest of JSON pointer `p` from byte `start`, borrowing each step.
+	// (Walking with a reassigned `var cur` local crashed on aarch64; FOLLOWUP.md.)
+	internal func pointer_from = (self, view string p, int start, out Value?) {
+		const s = p.to_string()
+		if start > s.length {
+			return self.deep_copy()
+		}
+		var end = s.index_of_from("/", start)
+		if end < 0 {
+			end = s.length
+		}
+		const step = s.substring(start, end).replace_all("~1", "/").replace_all("~0", "~")
+		var at = -1
+		if self.kind == JsonKind.array {
+			at = int.parse(step)
+		} else {
+			at = self.index_of(step)
+		}
+		if at < 0 || at >= self.items.length {
+			return null
+		}
+		ref b = self.items.at_or_panic(at)
+		return b.pointer_from(s, end + 1)
+	}
+
+	// The string (or, with `numbers`, number) at JSON pointer `p` from byte `start`, or "".
+	internal func pointer_text = (self, view string p, int start, bool numbers, out string) {
+		const s = p.to_string()
+		if start > s.length {
+			if self.kind == JsonKind.string || (numbers && self.kind == JsonKind.number) {
+				return self.text.copy()
+			}
+			return "".copy()
+		}
+		var end = s.index_of_from("/", start)
+		if end < 0 {
+			end = s.length
+		}
+		const step = s.substring(start, end).replace_all("~1", "/").replace_all("~0", "~")
+		var at = -1
+		if self.kind == JsonKind.array {
+			at = int.parse(step)
+		} else {
+			at = self.index_of(step)
+		}
+		if at < 0 || at >= self.items.length {
+			return "".copy()
+		}
+		ref b = self.items.at_or_panic(at)
+		return b.pointer_text(s, end + 1, numbers)
+	}
+}
+
+/**
+ * What a failed response says, for matching: the status, the wire code and message (from
+ * the provider's error envelope), the parsed body and the headers.
+ **/
+pub mv struct FailureInfo {
+	pub var status = 0
+	pub mv code = ""
+	pub mv message = ""
+	pub mv body = Value()
+	pub mv headers = Headers()
+	pub var retry_after_ms = -1
+}
+
+func matches_expression = (ref Matcher m, ref FailureInfo info, out bool) {
+	if m.specificity() == 0 {
+		return false
+	}
+	if m.status != 0 && m.status != info.status {
+		return false
+	}
+	if m.code.length > 0 && m.code != info.code {
+		return false
+	}
+	if m.message.length > 0 && !info.message.contains(m.message) {
+		return false
+	}
+	var i = 0
+	while i < m.body_pointers.length; i += 1 {
+		const actual = at_pointer(info.body, m.body_pointers.at_or_panic(i))
+		if actual == null {
+			return false
+		}
+		if actual.as_string() != m.body_values.at_or_panic(i) {
+			return false
+		}
+	}
+	return true
+}
+
+/**
+ * The declared error that best matches the failure (most specific matcher; ties keep the
+ * first declared), or null when none matches.
+ **/
+pub func match_declared = (ref List<ErrorDef> defs, ref FailureInfo info, out ApiError?) {
+	// The winner's fields are captured inside the loop: copying the ErrorDef out afterwards
+	// with `at_or_panic` crashed on aarch64 (FOLLOWUP.md).
+	var found = false
+	var best_score = 0
+	var e = ApiError()
+	var d = 0
+	while d < defs.length; d += 1 {
+		ref def = defs.at(d)
+		var j = 0
+		while j < def.matchers.length; j += 1 {
+			ref m = def.matchers.at(j)
+			if matches_expression(ref m, ref info) {
+				const score = m.specificity()
+				if !found || score > best_score {
+					found = true
+					best_score = score
+					e.tag = def.tag.copy()
+					e.categories = def.categories
+					e.retryable = def.retryable
+					e.throttling = def.throttling
+				}
+			}
+		}
+	}
+	if !found {
+		return null
+	}
+	return e
+}
