@@ -8,6 +8,7 @@ import Distilled::SpacetimeDB
 import Distilled::Squarespace
 import Distilled::Surrealdb
 import Distilled::Temporal
+import Distilled::TriggerDev
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -106,5 +107,20 @@ pub func test_smoke_temporal = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET http://localhost:7243/api/v1/namespaces", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_triggerdev = (ref Tester t) {
+	var c = TriggerDev()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key", "test_api_key")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_runs_v1(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.trigger.dev/api/v1/runs", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
 }
