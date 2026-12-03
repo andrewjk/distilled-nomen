@@ -11,6 +11,7 @@ import Distilled::Argocd
 import Distilled::Auth0
 import Distilled::Boat
 import Distilled::Celld::Node
+import Distilled::Chronosphere
 import Distilled::ClickHouseCloud::ApiKeys
 import Distilled::Coolify
 import Distilled::Customerio
@@ -159,6 +160,23 @@ pub func test_smoke_celld = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://smoke.test/state", first_line(req))
+}
+
+pub func test_smoke_chronosphere = (ref Tester t) {
+	var c = Chronosphere()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("actor", "test_actor")
+	c.set("api_key", "test_api_key")
+	c.set("base_url", "https://smoke.test")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_sl_os(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/api/v1/config/slos", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
 }
 
 pub func test_smoke_clickhousecloud = (ref Tester t) {
