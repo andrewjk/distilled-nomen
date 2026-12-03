@@ -1,0 +1,1202 @@
+import System
+import System::Text
+
+/**
+ * Protobuf binary codec over Distilled's descriptor tables (core protobuf.ts), for
+ * providers that only speak gRPC (boxd, over gRPC-Web).
+ *
+ * Proto clients are generated as REST-shaped operations whose bodies are proto3 JSON:
+ * camelCase names, 64-bit integers as strings, bytes as base64, enums by name. `encode`
+ * turns such a body into protobuf bytes and `decode` turns protobuf bytes back into it.
+ * Decoding follows proto3: a field without presence reads as its default when the wire
+ * omits it, a field with presence (optional, message, oneof member) is left out, and
+ * unknown fields are skipped.
+ *
+ * The descriptor table is the JSON Distilled's converter emits (`descriptors.ts`):
+ * `{ messages: { name: [[number, jsonName, kind, ref?, repeated?, presence?], ...] },
+ * enums: { name: { VALUE: number } }, methods: { path: [request, response, stream?] } }`.
+ **/
+
+/** One field of a message. **/
+pub mv struct ProtoField {
+	pub var number = 0
+	pub mv name = ""
+	pub mv kind = ""
+	/** The message or enum a `message`/`enum` field holds. **/
+	pub mv type_name = ""
+	/** A `map` field's key kind, value kind and value message or enum. **/
+	pub mv map_key = ""
+	pub mv map_value = ""
+	pub mv map_type = ""
+	pub var repeated = false
+	pub var presence = 0
+}
+
+/** One message: its full name and fields. **/
+pub mv struct ProtoMessage {
+	pub mv name = ""
+	pub mv fields = List<ProtoField>()
+}
+
+/** One enum: its full name and values. **/
+pub mv struct ProtoEnum {
+	pub mv name = ""
+	pub mv names = List<string>()
+	pub mv numbers = List<int>()
+}
+
+/** One gRPC method: its path, request and response messages. **/
+pub mv struct ProtoMethod {
+	pub mv path = ""
+	pub mv request = ""
+	pub mv response = ""
+	pub var stream = false
+}
+
+/** Why encoding or decoding failed ("" while it hasn't). **/
+pub mv struct ProtoStatus {
+	pub mv problem = ""
+}
+
+/** A cursor over protobuf bytes. **/
+mv struct ProtoReader {
+	mv data = ""
+	var pos = 0
+	var failed = false
+
+	func byte = (ref self, out int) {
+		if self.pos >= self.data.length {
+			self.failed = true
+			return 0
+		}
+		const b = self.data.char_code_at_or(self.pos, 0) & 255
+		self.pos += 1
+		return b
+	}
+
+	func varint = (ref self, out uint64) {
+		var v = 0 as uint64
+		var shift = 0 as uint64
+		while shift < 70; shift += 7 {
+			const b = self.byte()
+			if self.failed {
+				return v
+			}
+			v = v | (((b & 127) as uint64) << shift)
+			if b < 128 {
+				return v
+			}
+		}
+		self.failed = true
+		return v
+	}
+
+	func fixed = (ref self, int count, out uint64) {
+		var v = 0 as uint64
+		var i = 0
+		while i < count; i += 1 {
+			const b = self.byte()
+			v = v | ((b as uint64) << ((i * 8) as uint64))
+		}
+		return v
+	}
+
+	func bytes = (ref self, out string) {
+		const n = self.varint()
+		if self.failed || n > ((self.data.length - self.pos) as uint64) {
+			self.failed = true
+			return ""
+		}
+		const start = self.pos
+		self.pos = start + (n as int)
+		return self.data.substring(start, self.pos)
+	}
+
+	/** Skip a value of wire type `wire`. **/
+	func skip = (ref self, int wire) {
+		if wire == 0 {
+			self.varint()
+			return
+		}
+		if wire == 1 {
+			self.fixed(8)
+			return
+		}
+		if wire == 2 {
+			self.bytes()
+			return
+		}
+		if wire == 5 {
+			self.fixed(4)
+			return
+		}
+		self.failed = true
+	}
+}
+
+/**
+ * The descriptor table of one gRPC API, built once from Distilled's descriptor JSON.
+ **/
+pub mv struct ProtoTable {
+	pub mv messages = List<ProtoMessage>()
+	pub mv enums = List<ProtoEnum>()
+	pub mv methods = List<ProtoMethod>()
+
+	/** Whether the table holds anything (a client with no gRPC API has an empty one). **/
+	pub func is_empty = (self, out bool) => self.messages.length == 0
+
+	/** The index of message `name`, or -1. **/
+	pub func message_index = (self, view string name, out int) {
+		var i = 0
+		while i < self.messages.length; i += 1 {
+			const m = self.messages.at_or_panic(i)
+			if m.name == name {
+				return i
+			}
+		}
+		return -1
+	}
+
+	/** The index of the method at `path` (`/<package>.<Service>/<Method>`), or -1. **/
+	pub func method_index = (self, view string path, out int) {
+		var i = 0
+		while i < self.methods.length; i += 1 {
+			const m = self.methods.at_or_panic(i)
+			if m.path == path {
+				return i
+			}
+		}
+		return -1
+	}
+
+	func enum_index = (self, view string name, out int) {
+		var i = 0
+		while i < self.enums.length; i += 1 {
+			const e = self.enums.at_or_panic(i)
+			if e.name == name {
+				return i
+			}
+		}
+		return -1
+	}
+
+	/** The number of enum value `value` (a name or a number). **/
+	func enum_number = (self, view string type_name, ref Value value, ref ProtoStatus st, out int) {
+		if value.is_number() {
+			return value.as_int()
+		}
+		const text = value.as_string()
+		const ei = self.enum_index(type_name)
+		if ei >= 0 {
+			const e = self.enums.at_or_panic(ei)
+			var i = 0
+			while i < e.names.length; i += 1 {
+				const n = e.names.at_or_panic(i).copy()
+				if n == text {
+					return e.numbers.at_or_panic(i)
+				}
+			}
+		}
+		st.problem = "unknown value \"" + text + "\" of enum " + type_name
+		return 0
+	}
+
+	/** Enum value `number` by name (proto3 JSON), or the number when it has none. **/
+	func enum_value = (self, view string type_name, int number, out Value) {
+		const ei = self.enum_index(type_name)
+		if ei >= 0 {
+			const e = self.enums.at_or_panic(ei)
+			var i = 0
+			while i < e.numbers.length; i += 1 {
+				if e.numbers.at_or_panic(i) == number {
+					return Value.str(e.names.at_or_panic(i).copy())
+				}
+			}
+		}
+		return Value.int(number)
+	}
+
+	/** The proto3 JSON default of a field kind. **/
+	func default_of = (self, view string kind, view string type_name, out Value) {
+		if kind == "string" || kind == "bytes" {
+			return Value.str("")
+		}
+		if kind == "bool" {
+			return Value.bool(false)
+		}
+		if kind == "int64" || kind == "uint64" || kind == "sint64" || kind == "fixed64" || kind == "sfixed64" {
+			return Value.str("0")
+		}
+		if kind == "enum" {
+			return self.enum_value(type_name, 0)
+		}
+		if kind == "message" {
+			return Value.object()
+		}
+		return Value.int(0)
+	}
+
+	// -- encoding --------------------------------------------------------------------
+
+	/**
+	 * The protobuf bytes of message `name` holding the proto3 JSON `json`; on failure
+	 * `st.problem` says why.
+	 **/
+	pub func encode = (self, view string name, ref Value json, ref ProtoStatus st, out string) {
+		const mi = self.message_index(name)
+		if mi < 0 {
+			st.problem = "unknown message " + name
+			return ""
+		}
+		var sb = StringBuilder()
+		if !json.is_object() {
+			if !json.is_null() {
+				st.problem = "message " + name + " needs a JSON object"
+			}
+			return ""
+		}
+		const m = self.messages.at_or_panic(mi)
+		var i = 0
+		while i < m.fields.length; i += 1 {
+			const f = m.fields.at_or_panic(i)
+			const k = json.index_of(f.name)
+			if k >= 0 {
+				var v = json.at(k)
+				if !v.is_null() {
+					self.encode_field(f, ref v, ref sb, ref st)
+				}
+			}
+			if st.problem.length > 0 {
+				return ""
+			}
+		}
+		return sb.to_string()
+	}
+
+	func encode_field = (self, ProtoField f, ref Value v, ref StringBuilder sb, ref ProtoStatus st) {
+		if f.kind == "map" {
+			if !v.is_object() {
+				st.problem = f.name + " needs a JSON object"
+				return
+			}
+			var i = 0
+			while i < v.length(); i += 1 {
+				var key = Value.str(v.key_at(i))
+				var item = v.at(i)
+				var entry = StringBuilder()
+				self.encode_single(1, f.map_key, "", ref key, ref entry, ref st)
+				self.encode_single(2, f.map_value, f.map_type, ref item, ref entry, ref st)
+				const bytes = entry.to_string()
+				proto_varint(ref sb, ((f.number * 8) + 2) as uint64)
+				proto_varint(ref sb, bytes.length as uint64)
+				sb.append_string_view(bytes)
+			}
+			return
+		}
+		if f.repeated {
+			if !v.is_array() {
+				st.problem = f.name + " needs a JSON array"
+				return
+			}
+			if v.length() == 0 {
+				return
+			}
+			if proto_wire_type(f.kind) != 2 {
+				// Packed, as proto3 encodes repeated scalars.
+				var packed = StringBuilder()
+				var i = 0
+				while i < v.length(); i += 1 {
+					var item = v.at(i)
+					self.encode_raw(f.kind, f.type_name, ref item, ref packed, ref st)
+				}
+				const bytes = packed.to_string()
+				proto_varint(ref sb, ((f.number * 8) + 2) as uint64)
+				proto_varint(ref sb, bytes.length as uint64)
+				sb.append_string_view(bytes)
+				return
+			}
+			var i = 0
+			while i < v.length(); i += 1 {
+				var item = v.at(i)
+				self.encode_single(f.number, f.kind, f.type_name, ref item, ref sb, ref st)
+			}
+			return
+		}
+		// proto3: a field without presence that holds its default is not sent.
+		if f.presence == 0 && f.kind != "message" && proto_is_default(f.kind, ref v) {
+			return
+		}
+		self.encode_single(f.number, f.kind, f.type_name, ref v, ref sb, ref st)
+	}
+
+	func encode_single = (self, int number, view string kind, view string type_name, ref Value v, ref StringBuilder sb, ref ProtoStatus st) {
+		proto_varint(ref sb, ((number * 8) + proto_wire_type(kind)) as uint64)
+		self.encode_raw(kind, type_name, ref v, ref sb, ref st)
+	}
+
+	/** One value without its tag. **/
+	func encode_raw = (self, view string kind, view string type_name, ref Value v, ref StringBuilder sb, ref ProtoStatus st) {
+		if kind == "int32" || kind == "int64" || kind == "uint32" || kind == "uint64" {
+			proto_varint(ref sb, proto_parse_u64(v.as_string()))
+			return
+		}
+		if kind == "sint32" || kind == "sint64" {
+			const n = proto_parse_u64(v.as_string()) as int
+			proto_varint(ref sb, ((n << 1) ^ (n >> 63)) as uint64)
+			return
+		}
+		if kind == "bool" {
+			if v.as_bool() || v.as_string() == "true" {
+				sb.append(1 as char)
+				return
+			}
+			sb.append(0 as char)
+			return
+		}
+		if kind == "enum" {
+			const n = self.enum_number(type_name, ref v, ref st)
+			proto_varint(ref sb, n as uint64)
+			return
+		}
+		if kind == "fixed32" || kind == "sfixed32" {
+			proto_fixed(ref sb, proto_parse_u64(v.as_string()), 4)
+			return
+		}
+		if kind == "fixed64" || kind == "sfixed64" {
+			proto_fixed(ref sb, proto_parse_u64(v.as_string()), 8)
+			return
+		}
+		if kind == "double" {
+			proto_fixed(ref sb, proto_bits_of_text(v.as_string(), 11, 52), 8)
+			return
+		}
+		if kind == "float" {
+			proto_fixed(ref sb, proto_bits_of_text(v.as_string(), 8, 23), 4)
+			return
+		}
+		if kind == "string" {
+			const text = v.as_string()
+			proto_varint(ref sb, text.length as uint64)
+			sb.append_string_view(text)
+			return
+		}
+		if kind == "bytes" {
+			const decoded = proto_base64_decode(v.as_string())
+			if !decoded.ok {
+				st.problem = "bytes need base64"
+				return
+			}
+			proto_varint(ref sb, decoded.text.length as uint64)
+			sb.append_string_view(decoded.text)
+			return
+		}
+		if kind == "message" {
+			const bytes = self.encode(type_name, ref v, ref st)
+			proto_varint(ref sb, bytes.length as uint64)
+			sb.append_string_view(bytes)
+			return
+		}
+		st.problem = "unsupported field kind " + kind
+	}
+
+	// -- decoding --------------------------------------------------------------------
+
+	/**
+	 * The proto3 JSON of message `name` from its protobuf bytes; on failure `st.problem`
+	 * says why.
+	 **/
+	pub func decode = (self, view string name, view string data, ref ProtoStatus st, out Value) {
+		const mi = self.message_index(name)
+		if mi < 0 {
+			st.problem = "unknown message " + name
+			return Value.object()
+		}
+		const m = self.messages.at_or_panic(mi)
+		var r = ProtoReader()
+		r.data = data.to_string()
+		// Values as they arrive: the field each belongs to, and a map entry's key. Helpers
+		// return instead of `continue`: leaving a loop iteration early after moving an mv
+		// local crashes on aarch64 (FOLLOWUP.md).
+		var owners = List<int>()
+		var keys = List<string>()
+		var values = List<Box<Value>>()
+		while r.pos < r.data.length && !r.failed && st.problem.length == 0 {
+			const tag = r.varint()
+			const number = (tag >> 3) as int
+			const wire = (tag & 7) as int
+			var fi = -1
+			var k = 0
+			while fi < 0 && k < m.fields.length; k += 1 {
+				const candidate = m.fields.at_or_panic(k)
+				if candidate.number == number {
+					fi = k
+				}
+			}
+			if fi < 0 {
+				r.skip(wire)
+			} else {
+				const f = m.fields.at_or_panic(fi)
+				self.read_field(f, fi, wire, ref r, ref owners, ref keys, ref values, ref st)
+			}
+		}
+		if r.failed && st.problem.length == 0 {
+			st.problem = "truncated or malformed " + name
+		}
+		var obj = Value.object()
+		var i = 0
+		while i < m.fields.length; i += 1 {
+			const f = m.fields.at_or_panic(i)
+			const count = proto_count(ref owners, i)
+			if f.kind == "map" || f.repeated || count > 0 || (f.presence == 0 && f.kind != "message") {
+				obj.set(f.name, self.field_json(f, i, count, ref owners, ref keys, ref values))
+			}
+		}
+		return obj
+	}
+
+	/** Read one occurrence of field `f` (index `fi`) into the collected values. **/
+	func read_field = (self, ProtoField f, int fi, int wire, ref ProtoReader r, ref List<int> owners, ref List<string> keys, ref List<Box<Value>> values, ref ProtoStatus st) {
+		if f.kind == "map" {
+			if wire != 2 {
+				st.problem = "map field " + f.name + " has wire type \{wire}"
+				return
+			}
+			var entry = ProtoReader()
+			entry.data = r.bytes()
+			var found_keys = List<string>()
+			var found_values = List<Box<Value>>()
+			while entry.pos < entry.data.length && !entry.failed && st.problem.length == 0 {
+				const etag = entry.varint()
+				const enumber = (etag >> 3) as int
+				const ewire = (etag & 7) as int
+				if enumber == 1 {
+					found_keys.push(self.decode_single(f.map_key, "", ewire, ref entry, ref st).as_string())
+				}
+				if enumber == 2 {
+					var item = self.decode_single(f.map_value, f.map_type, ewire, ref entry, ref st)
+					found_values.push(Box<Value>(mv item))
+				}
+				if enumber != 1 && enumber != 2 {
+					entry.skip(ewire)
+				}
+			}
+			if entry.failed {
+				r.failed = true
+			}
+			owners.push(fi)
+			if found_keys.length > 0 {
+				keys.push(found_keys.at_or_panic(found_keys.length - 1).copy())
+			} else {
+				keys.push("")
+			}
+			if found_values.length > 0 {
+				ref last = found_values.at_or_panic(found_values.length - 1)
+				values.push(Box<Value>(last.deep_copy()))
+			} else {
+				values.push(Box<Value>(self.default_of(f.map_value, f.map_type)))
+			}
+			return
+		}
+		if f.repeated && wire == 2 && proto_wire_type(f.kind) != 2 {
+			var packed = ProtoReader()
+			packed.data = r.bytes()
+			const inner = proto_wire_type(f.kind)
+			while packed.pos < packed.data.length && !packed.failed && st.problem.length == 0 {
+				var item = self.decode_single(f.kind, f.type_name, inner, ref packed, ref st)
+				owners.push(fi)
+				keys.push("")
+				values.push(Box<Value>(mv item))
+			}
+			if packed.failed {
+				r.failed = true
+			}
+			return
+		}
+		var item = self.decode_single(f.kind, f.type_name, wire, ref r, ref st)
+		owners.push(fi)
+		keys.push("")
+		values.push(Box<Value>(mv item))
+	}
+
+	/** The JSON of field `f` (index `fi`, `count` occurrences) from the collected values. **/
+	func field_json = (self, ProtoField f, int fi, int count, ref List<int> owners, ref List<string> keys, ref List<Box<Value>> values, out Value) {
+		if f.kind == "map" {
+			var entries = Value.object()
+			var j = 0
+			while j < owners.length; j += 1 {
+				const owner = owners.at_or_panic(j)
+				if owner == fi {
+					ref b = values.at_or_panic(j)
+					const key = keys.at_or_panic(j).copy()
+					entries.set(key, b.deep_copy())
+				}
+			}
+			return entries
+		}
+		if f.repeated {
+			var items = Value.array()
+			var j = 0
+			while j < owners.length; j += 1 {
+				const owner = owners.at_or_panic(j)
+				if owner == fi {
+					ref b = values.at_or_panic(j)
+					items.push(b.deep_copy())
+				}
+			}
+			return items
+		}
+		if count == 0 {
+			return self.default_of(f.kind, f.type_name)
+		}
+		var last = -1
+		var j = 0
+		while j < owners.length; j += 1 {
+			const owner = owners.at_or_panic(j)
+			if owner == fi {
+				last = j
+			}
+		}
+		ref b = values.at_or_panic(last)
+		return b.deep_copy()
+	}
+
+	func decode_single = (self, view string kind, view string type_name, int wire, ref ProtoReader r, ref ProtoStatus st, out Value) {
+		const expected = proto_wire_type(kind)
+		if wire != expected {
+			st.problem = "a " + kind + " field has wire type \{wire}"
+			return Value()
+		}
+		if kind == "int32" || kind == "enum" {
+			var n = (r.varint() & 4294967295) as int
+			if n >= 2147483648 {
+				n = n - 4294967296
+			}
+			if kind == "enum" {
+				return self.enum_value(type_name, n)
+			}
+			return Value.int(n)
+		}
+		if kind == "uint32" {
+			return Value.int((r.varint() & 4294967295) as int)
+		}
+		if kind == "int64" {
+			const n = r.varint() as int
+			return Value.str("\{n}")
+		}
+		if kind == "uint64" {
+			return Value.str(r.varint().to_string())
+		}
+		if kind == "sint32" || kind == "sint64" {
+			const u = r.varint()
+			const n = ((u >> 1) as int) ^ (0 - ((u & 1) as int))
+			if kind == "sint32" {
+				return Value.int(n)
+			}
+			return Value.str("\{n}")
+		}
+		if kind == "bool" {
+			return Value.bool(r.varint() != 0)
+		}
+		if kind == "fixed32" {
+			return Value.int(r.fixed(4) as int)
+		}
+		if kind == "sfixed32" {
+			var n = r.fixed(4) as int
+			if n >= 2147483648 {
+				n = n - 4294967296
+			}
+			return Value.int(n)
+		}
+		if kind == "fixed64" {
+			return Value.str(r.fixed(8).to_string())
+		}
+		if kind == "sfixed64" {
+			const n = r.fixed(8) as int
+			return Value.str("\{n}")
+		}
+		if kind == "double" {
+			return proto_float_value(r.fixed(8), 11, 52)
+		}
+		if kind == "float" {
+			return proto_float_value(r.fixed(4), 8, 23)
+		}
+		if kind == "string" {
+			return Value.str(r.bytes())
+		}
+		if kind == "bytes" {
+			return Value.str(Base64.encode(r.bytes()))
+		}
+		if kind == "message" {
+			const bytes = r.bytes()
+			return self.decode(type_name, bytes, ref st)
+		}
+		st.problem = "unsupported field kind " + kind
+		return Value()
+	}
+}
+
+/**
+ * The descriptor table in Distilled's descriptor JSON (empty when it doesn't parse).
+ **/
+pub func proto_table = (view string descriptors, out ProtoTable) {
+	var t = ProtoTable()
+	const parsed = json_parse(descriptors)
+	if !parsed.ok {
+		return t
+	}
+	const messages = parsed.value.field("messages")
+	var i = 0
+	while i < messages.length(); i += 1 {
+		var m = ProtoMessage()
+		m.name = messages.key_at(i)
+		const fields = messages.at(i)
+		var j = 0
+		while j < fields.length(); j += 1 {
+			const d = fields.at(j)
+			var f = ProtoField()
+			f.number = d.at(0).as_int()
+			f.name = d.at(1).as_string()
+			f.kind = d.at(2).as_string()
+			if d.length() > 3 {
+				const r = d.at(3)
+				if r.is_string() {
+					f.type_name = r.as_string()
+				}
+				if r.is_array() {
+					f.map_key = r.at(0).as_string()
+					f.map_value = r.at(1).as_string()
+					if r.length() > 2 {
+						f.map_type = r.at(2).as_string()
+					}
+				}
+			}
+			if d.length() > 4 {
+				f.repeated = d.at(4).as_int() == 1
+			}
+			if d.length() > 5 {
+				f.presence = d.at(5).as_int()
+			}
+			m.fields.push(mv f)
+		}
+		t.messages.push(mv m)
+	}
+	const enums = parsed.value.field("enums")
+	i = 0
+	while i < enums.length(); i += 1 {
+		var e = ProtoEnum()
+		e.name = enums.key_at(i)
+		const values = enums.at(i)
+		var j = 0
+		while j < values.length(); j += 1 {
+			e.names.push(values.key_at(j))
+			e.numbers.push(values.at(j).as_int())
+		}
+		t.enums.push(mv e)
+	}
+	const methods = parsed.value.field("methods")
+	i = 0
+	while i < methods.length(); i += 1 {
+		var m = ProtoMethod()
+		m.path = methods.key_at(i)
+		const d = methods.at(i)
+		m.request = d.at(0).as_string()
+		m.response = d.at(1).as_string()
+		if d.length() > 2 {
+			m.stream = d.at(2).as_int() == 1
+		}
+		t.methods.push(mv m)
+	}
+	return t
+}
+
+/** The wire type of a field kind: 0 varint, 1 64-bit, 2 length-delimited, 5 32-bit. **/
+pub func proto_wire_type = (view string kind, out int) {
+	if kind == "double" || kind == "fixed64" || kind == "sfixed64" {
+		return 1
+	}
+	if kind == "float" || kind == "fixed32" || kind == "sfixed32" {
+		return 5
+	}
+	if kind == "string" || kind == "bytes" || kind == "message" || kind == "map" {
+		return 2
+	}
+	return 0
+}
+
+/** Append `value` as a base-128 varint. **/
+pub func proto_varint = (ref StringBuilder sb, uint64 value) {
+	var v = value
+	while v >= 128 {
+		sb.append((((v & 127) | 128) as int) as char)
+		v = v >> 7
+	}
+	sb.append((v as int) as char)
+}
+
+/** Append the low `count` bytes of `value`, little-endian. **/
+func proto_fixed = (ref StringBuilder sb, uint64 value, int count) {
+	var i = 0
+	while i < count; i += 1 {
+		sb.append((((value >> ((i * 8) as uint64)) & 255) as int) as char)
+	}
+}
+
+/**
+ * An integer's decimal text as 64 bits (two's complement for a negative); stops at a
+ * fraction or exponent.
+ **/
+pub func proto_parse_u64 = (view string text, out uint64) {
+	var v = 0 as uint64
+	var neg = false
+	var i = 0
+	if text.length > 0 && text.char_code_at_or(0, 0) == 45 {
+		neg = true
+		i = 1
+	}
+	while i < text.length; i += 1 {
+		const c = text.char_code_at_or(i, 0)
+		if c < 48 || c > 57 {
+			break
+		}
+		v = v * 10 + ((c - 48) as uint64)
+	}
+	if neg {
+		v = (0 as uint64) - v
+	}
+	return v
+}
+
+/** How many collected values belong to field `fi`. **/
+func proto_count = (ref List<int> owners, int fi, out int) {
+	var n = 0
+	var j = 0
+	while j < owners.length; j += 1 {
+		const owner = owners.at_or_panic(j)
+		if owner == fi {
+			n += 1
+		}
+	}
+	return n
+}
+
+/** Whether `v` is the proto3 default of a scalar kind (not sent on the wire). **/
+func proto_is_default = (view string kind, ref Value v, out bool) {
+	if kind == "bool" {
+		return !v.as_bool() && v.as_string() != "true"
+	}
+	if kind == "string" || kind == "bytes" {
+		return v.as_string().length == 0
+	}
+	if kind == "enum" {
+		return v.is_number() && v.as_int() == 0
+	}
+	const text = v.as_string()
+	if text.length == 0 {
+		return true
+	}
+	var i = 0
+	while i < text.length; i += 1 {
+		const c = text.char_code_at_or(i, 0)
+		if c != 48 && c != 46 && c != 45 {
+			return false
+		}
+	}
+	return true
+}
+
+/** Base64 (standard or URL-safe, padding optional) decoded. **/
+func proto_base64_decode = (view string text, out Decoded) {
+	var d = Decoded()
+	var sb = StringBuilder()
+	var i = 0
+	while i < text.length; i += 1 {
+		const c = text.char_code_at_or(i, 0)
+		if c == 45 {
+			sb.append(43 as char)
+			continue
+		}
+		if c == 95 {
+			sb.append(47 as char)
+			continue
+		}
+		if c != 61 {
+			sb.append(c as char)
+		}
+	}
+	while sb.length() % 4 != 0 {
+		sb.append(61 as char)
+	}
+	const result = Base64.decode(sb.to_string())
+	// Match arms assign plain locals: a struct field assigned in an arm links against a
+	// bogus global (FOLLOWUP.md).
+	var ok = false
+	var text = "".copy()
+	match result {
+		case .ok(bytes) {
+			ok = true
+			text = bytes.copy()
+		}
+		case .fail(err) {
+			ok = false
+		}
+	}
+	d.ok = ok
+	d.text = mv text
+	return d
+}
+
+// -- floating point ---------------------------------------------------------------------
+// Nomen has no float bit casts, so IEEE 754 bits are composed and read arithmetically.
+
+/** 2 to the power `e`. **/
+func proto_pow2 = (int e, out float) {
+	var f = 1.0
+	var i = 0
+	if e >= 0 {
+		while i < e; i += 1 {
+			f = f * 2.0
+		}
+		return f
+	}
+	while i < 0 - e; i += 1 {
+		f = f * 0.5
+	}
+	return f
+}
+
+/** The number in a JSON number's text. **/
+func proto_parse_float = (view string text, out float) {
+	var f = 0.0
+	var neg = false
+	var i = 0
+	var exp10 = 0
+	if text.length > 0 && text.char_code_at_or(0, 0) == 45 {
+		neg = true
+		i = 1
+	}
+	while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
+		const digit = (text.char_code_at_or(i, 0) - 48) as float
+		f = f * 10.0 + digit
+	}
+	if i < text.length && text.char_code_at_or(i, 0) == 46 {
+		i += 1
+		while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
+			const digit = (text.char_code_at_or(i, 0) - 48) as float
+			f = f * 10.0 + digit
+			exp10 -= 1
+		}
+	}
+	if i < text.length && (text.char_code_at_or(i, 0) == 101 || text.char_code_at_or(i, 0) == 69) {
+		i += 1
+		var eneg = false
+		if i < text.length && text.char_code_at_or(i, 0) == 45 {
+			eneg = true
+			i += 1
+		}
+		if i < text.length && text.char_code_at_or(i, 0) == 43 {
+			i += 1
+		}
+		var e = 0
+		while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
+			e = e * 10 + (text.char_code_at_or(i, 0) - 48)
+		}
+		if eneg {
+			e = 0 - e
+		}
+		exp10 += e
+	}
+	while exp10 > 0; exp10 -= 1 {
+		f = f * 10.0
+	}
+	while exp10 < 0; exp10 += 1 {
+		f = f / 10.0
+	}
+	if neg {
+		f = 0.0 - f
+	}
+	return f
+}
+
+/** The IEEE 754 bits (`ebits` exponent, `mbits` mantissa) of a JSON number's text. **/
+pub func proto_bits_of_text = (view string text, int ebits, int mbits, out uint64) {
+	const width = (ebits + mbits) as uint64
+	const exp_max = (1 << ebits) - 1
+	if text == "NaN" {
+		return ((exp_max as uint64) << (mbits as uint64)) | ((1 as uint64) << ((mbits - 1) as uint64))
+	}
+	if text == "Infinity" || text == "-Infinity" {
+		var bits = (exp_max as uint64) << (mbits as uint64)
+		if text == "-Infinity" {
+			bits = bits | ((1 as uint64) << width)
+		}
+		return bits
+	}
+	var a = proto_parse_float(text)
+	var sign = 0 as uint64
+	if a < 0.0 {
+		sign = (1 as uint64) << width
+		a = 0.0 - a
+	}
+	if a == 0.0 {
+		return sign
+	}
+	const bias = (1 << (ebits - 1)) - 1
+	var e = 0
+	while a >= 2.0 && e <= bias {
+		a = a / 2.0
+		e += 1
+	}
+	while a < 1.0 && e > 0 - bias {
+		a = a * 2.0
+		e -= 1
+	}
+	const scale = proto_pow2(mbits)
+	var m = ((a - 1.0) * scale + 0.5) as int
+	if m >= (1 << mbits) {
+		m = 0
+		e += 1
+	}
+	const biased = e + bias
+	if biased >= exp_max {
+		return sign | ((exp_max as uint64) << (mbits as uint64))
+	}
+	if biased <= 0 {
+		// Too small for a normal number: zero (subnormals aren't composed).
+		return sign
+	}
+	return sign | ((biased as uint64) << (mbits as uint64)) | (m as uint64)
+}
+
+/** The proto3 JSON of IEEE 754 bits: a number, or "NaN" / "Infinity" / "-Infinity". **/
+pub func proto_float_value = (uint64 bits, int ebits, int mbits, out Value) {
+	const exp_max = (1 << ebits) - 1
+	const bias = (1 << (ebits - 1)) - 1
+	const mant = (bits & (((1 as uint64) << (mbits as uint64)) - 1)) as int
+	const biased = ((bits >> (mbits as uint64)) & (exp_max as uint64)) as int
+	const negative = ((bits >> ((ebits + mbits) as uint64)) & 1) == 1
+	if biased == exp_max {
+		if mant != 0 {
+			return Value.str("NaN")
+		}
+		if negative {
+			return Value.str("-Infinity")
+		}
+		return Value.str("Infinity")
+	}
+	// Calls are made before the arithmetic: a float temporary in an expression doesn't
+	// survive a call later in it on aarch64 (FOLLOWUP.md).
+	const top = proto_pow2(mbits)
+	var f = mant as float
+	var e = 1 - bias - mbits
+	if biased > 0 {
+		f = f + top
+		e = biased - bias - mbits
+	}
+	const scale = proto_pow2(e)
+	f = f * scale
+	if negative {
+		f = 0.0 - f
+	}
+	return Value.number(proto_format_float(f))
+}
+
+/** A float as JSON number text, to 15 significant digits. **/
+pub func proto_format_float = (float value, out string) {
+	if value == 0.0 {
+		return "0"
+	}
+	var a = value
+	var sign = "".copy()
+	if a < 0.0 {
+		sign = "-".copy()
+		a = 0.0 - a
+	}
+	var e = 0
+	while a >= 10.0 {
+		a = a / 10.0
+		e += 1
+	}
+	while a < 1.0 {
+		a = a * 10.0
+		e -= 1
+	}
+	var scale = 1.0
+	var k = 0
+	while k < 14; k += 1 {
+		scale = scale * 10.0
+	}
+	var n = (a * scale + 0.5) as int
+	if n >= 1000000000000000 {
+		n = n / 10
+		e += 1
+	}
+	var digits = "\{n}"
+	var len = digits.length
+	while len > 1 && digits.char_code_at_or(len - 1, 0) == 48 {
+		len -= 1
+	}
+	digits = digits.substring(0, len)
+	if e >= 0 && e < 21 {
+		if len <= e + 1 {
+			var sb = StringBuilder()
+			sb.append_string_view(digits)
+			var z = len
+			while z < e + 1; z += 1 {
+				sb.append(48 as char)
+			}
+			return sign + sb.to_string()
+		}
+		return sign + digits.substring(0, e + 1) + "." + digits.substring(e + 1, len)
+	}
+	if e < 0 && e > -7 {
+		var sb = StringBuilder()
+		sb.append_string_view("0.")
+		var z = 0
+		while z < -1 - e; z += 1 {
+			sb.append(48 as char)
+		}
+		sb.append_string_view(digits)
+		return sign + sb.to_string()
+	}
+	var mantissa = digits.substring(0, 1)
+	if len > 1 {
+		mantissa = mantissa + "." + digits.substring(1, len)
+	}
+	return sign + mantissa + "e\{e}"
+}
+
+// -- gRPC-Web -----------------------------------------------------------------------------
+
+/** gRPC status names by code. **/
+pub func grpc_status_name = (int code, out string) {
+	return proto_word("OK CANCELLED UNKNOWN INVALID_ARGUMENT DEADLINE_EXCEEDED NOT_FOUND ALREADY_EXISTS PERMISSION_DENIED RESOURCE_EXHAUSTED FAILED_PRECONDITION ABORTED OUT_OF_RANGE UNIMPLEMENTED INTERNAL UNAVAILABLE DATA_LOSS UNAUTHENTICATED", code, "\{code}")
+}
+
+/** The HTTP status grpc-gateway maps a gRPC status code to. **/
+pub func grpc_http_status = (int code, out int) {
+	return int.parse(proto_word("200 499 500 400 504 404 409 403 429 400 409 400 501 500 503 500 401", code, "500"))
+}
+
+/** Space-separated word `index` of `words`, or `fallback`. **/
+func proto_word = (view string words, int index, view string fallback, out string) {
+	var start = 0
+	var n = 0
+	while start <= words.length {
+		var end = words.index_of_from(" ", start)
+		if end < 0 {
+			end = words.length
+		}
+		if n == index && index >= 0 {
+			return words.substring(start, end)
+		}
+		n += 1
+		start = end + 1
+	}
+	return fallback.to_string()
+}
+
+/** One gRPC message frame: an uncompressed flag, the big-endian length, the bytes. **/
+pub func grpc_frame = (view string payload, out string) {
+	var sb = StringBuilder()
+	sb.append(0 as char)
+	const n = payload.length
+	sb.append(((n >> 24) & 255) as char)
+	sb.append(((n >> 16) & 255) as char)
+	sb.append(((n >> 8) & 255) as char)
+	sb.append((n & 255) as char)
+	sb.append_string_view(payload)
+	return sb.to_string()
+}
+
+/** The frames of a gRPC-Web body: messages, and the trailers frame's header lines. **/
+pub mv struct GrpcFrames {
+	pub var ok = true
+	pub mv problem = ""
+	pub mv messages = List<string>()
+	pub mv trailers = Headers()
+	pub var has_trailers = false
+}
+
+/** Split a gRPC-Web response body into its frames. **/
+pub func grpc_web_frames = (view string body, out GrpcFrames) {
+	var frames = GrpcFrames()
+	var pos = 0
+	while pos < body.length {
+		if pos + 5 > body.length {
+			frames.ok = false
+			frames.problem = "truncated gRPC-Web frame header"
+			return frames
+		}
+		const flag = body.char_code_at_or(pos, 0) & 255
+		var n = 0
+		var i = 1
+		while i <= 4; i += 1 {
+			n = n * 256 + (body.char_code_at_or(pos + i, 0) & 255)
+		}
+		const start = pos + 5
+		if start + n > body.length {
+			frames.ok = false
+			frames.problem = "truncated gRPC-Web frame"
+			return frames
+		}
+		const payload = body.substring(start, start + n)
+		pos = start + n
+		if (flag & 128) != 0 {
+			frames.has_trailers = true
+			var at = 0
+			while at < payload.length {
+				var end = payload.index_of_from("\n", at)
+				if end < 0 {
+					end = payload.length
+				}
+				const line = payload.substring(at, end).trim()
+				at = end + 1
+				const colon = line.index_of(":")
+				if colon > 0 {
+					frames.trailers.add(line.substring(0, colon).trim().to_lowercase(), line.substring(colon + 1, line.length).trim())
+				}
+			}
+			continue
+		}
+		if (flag & 1) != 0 {
+			frames.ok = false
+			frames.problem = "compressed gRPC frames are not supported"
+			return frames
+		}
+		frames.messages.push(payload.copy())
+	}
+	return frames
+}
+
+/** A percent-encoded grpc-message decoded. **/
+pub func grpc_message_decode = (view string text, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < text.length; i += 1 {
+		const c = text.char_code_at_or(i, 0)
+		if c == 37 && i + 2 < text.length {
+			const hi = proto_hex_value(text.char_code_at_or(i + 1, 0))
+			const lo = proto_hex_value(text.char_code_at_or(i + 2, 0))
+			if hi >= 0 && lo >= 0 {
+				sb.append((hi * 16 + lo) as char)
+				i += 2
+				continue
+			}
+		}
+		sb.append(c as char)
+	}
+	return sb.to_string()
+}
+
+func proto_hex_value = (int c, out int) {
+	if c >= 48 && c <= 57 {
+		return c - 48
+	}
+	if c >= 97 && c <= 102 {
+		return c - 87
+	}
+	if c >= 65 && c <= 70 {
+		return c - 55
+	}
+	return -1
+}

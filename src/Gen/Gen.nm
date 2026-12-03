@@ -156,7 +156,9 @@ func doc_comment = (view string doc, view string indent, out string) {
 	if blank >= 0 {
 		para = d.substring(0, blank)
 	}
-	para = para.replace_all("**/", "* /").replace_all("\r", "")
+	// Nomen block comments nest: `*/` and `/*` (`cluster/*`) in the text would end or
+	// open one.
+	para = para.replace_all("*/", "* /").replace_all("/*", "/ *").replace_all("\r", "")
 	var sb = StringBuilder()
 	sb.append_string_view(indent)
 	sb.append_string_view("/**\n")
@@ -692,7 +694,7 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 	}
 	// AWS: the service's protocol (JSON ones only), signing name and endpoint prefix.
 	var aws_protocol = "".copy()
-	if provider.text_of("name") == "aws" {
+	if provider.text_of("name") == "aws" || provider.text_of("name") == "s3" {
 		if service_traits.has("aws.protocols#restJson1") {
 			aws_protocol = "restJson1".copy()
 		}
@@ -702,11 +704,23 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 		if service_traits.has("aws.protocols#awsJson1_0") {
 			aws_protocol = "awsJson1_0".copy()
 		}
+		if aws_protocol.length == 0 && service_traits.has("aws.protocols#restXml") {
+			aws_protocol = "restXml".copy()
+		}
+		if aws_protocol.length == 0 && service_traits.has("aws.protocols#awsQuery") {
+			aws_protocol = "awsQuery".copy()
+		}
+		if aws_protocol.length == 0 && service_traits.has("aws.protocols#ec2Query") {
+			aws_protocol = "ec2Query".copy()
+		}
 		if aws_protocol.length == 0 {
-			res.message = "unsupported AWS protocol (query/XML)"
+			res.message = "unsupported AWS protocol"
 			return res
 		}
 	}
+	const xml_protocol = aws_protocol == "restXml" || aws_protocol == "awsQuery" || aws_protocol == "ec2Query"
+	const query_protocol = aws_protocol == "awsQuery" || aws_protocol == "ec2Query"
+	var xml_roots = List<string>()
 	var keyed = List<string>()
 	i = 0
 	while i < op_ids.length; i += 1 {
@@ -735,7 +749,7 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 		const traits = op.field("traits")
 		var http = traits.field("smithy.api#http")
 		const rpc_action = traits.field(rpc.text_of("trait"))
-		if !http.is_object() && aws_protocol.starts_with("awsJson") {
+		if !http.is_object() && (aws_protocol.starts_with("awsJson") || query_protocol) {
 			http = Value.object()
 			http.set("method", Value.str("POST"))
 			http.set("uri", Value.str("/"))
@@ -830,8 +844,11 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 					bind = "Bind.query_params".copy()
 				}
 			}
-			if aws_protocol.starts_with("awsJson") {
+			if aws_protocol.starts_with("awsJson") || query_protocol {
 				bind = "Bind.body".copy()
+				wire = name.copy()
+			}
+			if aws_protocol == "restXml" && (bind == "Bind.body" || bind == "Bind.payload") {
 				wire = name.copy()
 			}
 			if mt.kind_of("com.cloudflare.protocols#deepQuery") == JsonKind.string {
@@ -843,6 +860,19 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 			f.append_string_view("\top.member(\{nomen_quote(name)}, \{nomen_quote(wire)}, \{bind}, \{required}, \{sensitive})\n")
 		}
 
+		if xml_protocol {
+			// XML protocols read and write bodies with the shape table (Distilled/Xml.nm).
+			const xml_in = op.field("input").text_of("target")
+			const xml_out = op.field("output").text_of("target")
+			if xml_in.length > 0 && !xml_in.starts_with("smithy.api#") {
+				f.append_string_view("\top.xml_input = \{nomen_quote(local_name(xml_in))}\n")
+				xml_roots.push(xml_in.copy())
+			}
+			if xml_out.length > 0 && !xml_out.starts_with("smithy.api#") {
+				f.append_string_view("\top.xml_output = \{nomen_quote(local_name(xml_out))}\n")
+				xml_roots.push(xml_out.copy())
+			}
+		}
 		// Output: sensitive paths and raw responses.
 		const output_id = op.field("output").text_of("target")
 		if output_id.length > 0 {
@@ -936,8 +966,13 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 				}
 			} else {
 				if aws_protocol.length > 0 {
+					var code = tag.copy()
+					const query_code = et.field("aws.protocols#awsQueryError").text_of("code")
+					if query_code.length > 0 {
+						code = query_code.copy()
+					}
 					f.append_string_view("\tvar m_\{v}_code = Matcher()\n")
-					f.append_string_view("\tm_\{v}_code.code = \{nomen_quote(tag)}\n")
+					f.append_string_view("\tm_\{v}_code.code = \{nomen_quote(code)}\n")
 					f.append_string_view("\te_\{v}.matchers.push(mv m_\{v}_code)\n")
 				}
 				const status = et.field("smithy.api#httpError")
@@ -973,6 +1008,12 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 	var c = StringBuilder()
 	c.append_string_view("func \{prefix}_client = (out Client) {\n\tvar c = Client()\n")
 	c.append_string_view("\tc.config.title = \{nomen_quote(title)}\n")
+	if provider.has("proto") {
+		// gRPC-Web: bodies transcoded with the descriptor table scripts/generate.sh writes
+		// next to the client (Descriptors.nm); the hooks are in Distilled/Glue.nm.
+		c.append_string_view("\tc.config.glue = \"grpc_web\"\n")
+		c.append_string_view("\tc.proto = proto_table(\{prefix}_descriptors())\n")
+	}
 	var option_names = List<string>()
 	var readme_options = StringBuilder()
 	const auth = provider.field("auth")
@@ -1105,6 +1146,12 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 		c.append_string_view("\tc.config.aws_signing_name = \{nomen_quote(signing)}\n")
 		c.append_string_view("\tc.config.aws_endpoint_prefix = \{nomen_quote(prefix_host)}\n")
 		c.append_string_view("\tc.config.aws_target_prefix = \{nomen_quote(local_name(service_id))}\n")
+		if xml_protocol {
+			c.append_string_view("\tc.config.aws_version = \{nomen_quote(service.text_of("version"))}\n")
+			const xmlns = service_traits.field("smithy.api#xmlNamespace").text_of("uri")
+			c.append_string_view("\tc.config.aws_xml_namespace = \{nomen_quote(xmlns)}\n")
+			c.append_string_view("\tc.xml = xml_shapes(\{prefix}_shapes())\n")
+		}
 		c.append_string_view("\tc.config.option(\"access_key_id\", \"\", \"AWS_ACCESS_KEY_ID\", false, false)\n")
 		c.append_string_view("\tc.config.option(\"secret_access_key\", \"\", \"AWS_SECRET_ACCESS_KEY\", false, true)\n")
 		c.append_string_view("\tc.config.option(\"session_token\", \"\", \"AWS_SESSION_TOKEN\", false, true)\n")
@@ -1152,6 +1199,11 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 	sb.append_string_view(c.to_string())
 	sb.append_string_view("\n")
 	sb.append_string_view(funcs.to_string())
+	if xml_protocol {
+		const table = xml_table(ref shapes, ref shape_index, ref xml_roots, aws_protocol == "ec2Query")
+		sb.append_string_view("// The XML shape table of the inputs and outputs (Distilled/Xml.nm).\n")
+		sb.append_string_view("func \{prefix}_shapes = (out string) {\n\treturn \{nomen_quote(table)}\n}\n")
+	}
 	res.code = sb.to_string()
 
 	var r = StringBuilder()
@@ -1194,4 +1246,185 @@ func pointer_list = (Value spec, out List<string>) {
 		xs.push(spec.at(i).as_string())
 	}
 	return xs
+}
+
+// -- XML shape table (AWS awsQuery, ec2Query, restXml) ------------------------------------
+
+// A member target in the XML shape table: an aggregate's local id, or a scalar kind.
+func xml_target = (ref Box<Value> shapes, ref ShapeIndex ix, view string id, out string) {
+	if id.starts_with("smithy.api#") {
+		return xml_scalar_kind(local_name(id).to_lowercase())
+	}
+	const k = ix.ids.get_or(id.to_string(), -1)
+	if k < 0 {
+		return "@string"
+	}
+	const kind = shapes.at(k).text_of("type")
+	if kind == "structure" || kind == "union" || kind == "list" || kind == "set" || kind == "map" {
+		return local_name(id)
+	}
+	return xml_scalar_kind(kind.to_lowercase())
+}
+
+func xml_scalar_kind = (view string kind, out string) {
+	if kind == "boolean" || kind == "primitiveboolean" {
+		return "@boolean"
+	}
+	const ints = kind == "integer" || kind == "long" || kind == "short" || kind == "byte" || kind == "intenum"
+	const prim_ints = kind == "primitiveinteger" || kind == "primitivelong" || kind == "primitiveshort" || kind == "primitivebyte"
+	if ints || prim_ints {
+		return "@integer"
+	}
+	const nums = kind == "float" || kind == "double" || kind == "bigdecimal" || kind == "biginteger"
+	if nums || kind == "primitivefloat" || kind == "primitivedouble" {
+		return "@number"
+	}
+	if kind == "timestamp" {
+		return "@timestamp"
+	}
+	if kind == "blob" {
+		return "@blob"
+	}
+	return "@string"
+}
+
+func xml_enqueue = (ref Box<Value> shapes, ref ShapeIndex ix, view string target, ref List<string> queue, ref Map<string, int> seen) {
+	const t = xml_target(ref shapes, ref ix, target)
+	const key = target.to_string()
+	if !t.starts_with("@") && !seen.has(key) {
+		seen.set(target.to_string(), 1)
+		queue.push(target.to_string())
+	}
+}
+
+func first_text = (view string a, view string b, out string) {
+	if a.length > 0 {
+		return a.to_string()
+	}
+	return b.to_string()
+}
+
+func capitalized = (view string s, out string) {
+	if s.length == 0 {
+		return ""
+	}
+	return s.substring(0, 1).to_uppercase() + s.substring(1, s.length)
+}
+
+// The table of the shapes reachable from `roots`: `{ id: entry }` (Distilled/Xml.nm).
+func xml_table = (ref Box<Value> shapes, ref ShapeIndex ix, ref List<string> roots, bool ec2, out string) {
+	var table = Value.object()
+	var queue = List<string>()
+	var seen = Map<string, int>()
+	var r = 0
+	while r < roots.length; r += 1 {
+		xml_enqueue(ref shapes, ref ix, roots.at_or_panic(r), ref queue, ref seen)
+	}
+	var qi = 0
+	while qi < queue.length; qi += 1 {
+		const id = queue.at_or_panic(qi).copy()
+		const k = ix.ids.get_or(id.copy(), -1)
+		if k >= 0 {
+			const shape = shapes.at(k)
+			var entry = xml_entry(ref shapes, ref ix, id, shape, ec2, ref queue, ref seen)
+			table.set(local_name(id), mv entry)
+		}
+	}
+	return table.encode()
+}
+
+func xml_entry = (ref Box<Value> shapes, ref ShapeIndex ix, view string id, Value shape, bool ec2, ref List<string> queue, ref Map<string, int> seen, out Value) {
+	const kind = shape.text_of("type")
+	const traits = shape.field("traits")
+	var e = Value.array()
+	if kind == "list" || kind == "set" {
+		const member = shape.field("member")
+		const t = member.text_of("target")
+		e.push(Value.str("l"))
+		e.push(Value.str(xml_target(ref shapes, ref ix, t)))
+		e.push(Value.str(first_text(member.field("traits").text_of("smithy.api#xmlName"), "member")))
+		xml_enqueue(ref shapes, ref ix, t, ref queue, ref seen)
+		return e
+	}
+	if kind == "map" {
+		const key = shape.field("key")
+		const value = shape.field("value")
+		e.push(Value.str("m"))
+		e.push(Value.str(xml_target(ref shapes, ref ix, key.text_of("target"))))
+		e.push(Value.str(xml_target(ref shapes, ref ix, value.text_of("target"))))
+		e.push(Value.str(first_text(key.field("traits").text_of("smithy.api#xmlName"), "key")))
+		e.push(Value.str(first_text(value.field("traits").text_of("smithy.api#xmlName"), "value")))
+		xml_enqueue(ref shapes, ref ix, value.text_of("target"), ref queue, ref seen)
+		return e
+	}
+	e.push(Value.str("s"))
+	e.push(Value.str(first_text(traits.text_of("smithy.api#xmlName"), local_name(id))))
+	e.push(Value.str(traits.field("smithy.api#xmlNamespace").text_of("uri")))
+	var rows = Value.array()
+	const members = shape.field("members")
+	var i = 0
+	while i < members.length(); i += 1 {
+		const name = members.key_at(i)
+		const member = members.at(i)
+		const mt = member.field("traits")
+		const target = member.text_of("target")
+		const xml_name = mt.text_of("smithy.api#xmlName")
+		var row = Value.array()
+		row.push(Value.str(name))
+		row.push(Value.str(xml_query_key(ref shapes, ref ix, name, mt, target, ec2)))
+		row.push(Value.str(first_text(xml_name, name)))
+		row.push(Value.str(xml_target(ref shapes, ref ix, target)))
+		row.push(Value.int(xml_flags(mt)))
+		row.push(Value.str(first_text(mt.text_of("smithy.api#httpHeader"), mt.text_of("smithy.api#httpPrefixHeaders"))))
+		rows.push(mv row)
+		xml_enqueue(ref shapes, ref ix, target, ref queue, ref seen)
+	}
+	e.push(mv rows)
+	return e
+}
+
+// awsQuery: xmlName, else the target's xmlName, else the name; ec2Query: ec2QueryName,
+// else the xmlName or name capitalized.
+func xml_query_key = (ref Box<Value> shapes, ref ShapeIndex ix, view string name, Value mt, view string target, bool ec2, out string) {
+	const xml_name = mt.text_of("smithy.api#xmlName")
+	if ec2 {
+		return first_text(mt.text_of("aws.protocols#ec2QueryName"), capitalized(first_text(xml_name, name)))
+	}
+	if xml_name.length > 0 {
+		return xml_name
+	}
+	const k = ix.ids.get_or(target.to_string(), -1)
+	if k >= 0 {
+		const target_name = shapes.at(k).field("traits").text_of("smithy.api#xmlName")
+		if target_name.length > 0 {
+			return target_name
+		}
+	}
+	return name.to_string()
+}
+
+func xml_flags = (Value mt, out int) {
+	var flags = 0
+	if mt.has("smithy.api#xmlAttribute") {
+		flags += 1
+	}
+	if mt.has("smithy.api#xmlFlattened") {
+		flags += 2
+	}
+	if mt.has("smithy.api#httpHeader") {
+		flags += 4
+	}
+	if mt.has("smithy.api#httpPrefixHeaders") {
+		flags += 8
+	}
+	if mt.has("smithy.api#httpLabel") || mt.has("smithy.api#httpQuery") || mt.has("smithy.api#httpQueryParams") {
+		flags += 16
+	}
+	if mt.has("smithy.api#httpPayload") {
+		flags += 32
+	}
+	if mt.has("smithy.api#httpResponseCode") {
+		flags += 64
+	}
+	return flags
 }

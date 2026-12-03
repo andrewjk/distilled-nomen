@@ -1,0 +1,853 @@
+import System
+
+/**
+ * XML for the AWS query and XML protocols (awsQuery, ec2Query, restXml).
+ *
+ * `xml_parse` reads a document into an `XmlDoc`: elements in document order, each with
+ * its local name (namespace prefix dropped), attributes, text and the index just past
+ * its last descendant, so children are walked without recursion over nested structs.
+ *
+ * An `XmlShapes` table, which the generator emits per namespace from the Smithy model,
+ * describes the structures, lists and maps of operation inputs and outputs: member
+ * names, query keys, element names, flattening and HTTP bindings. With it, responses are
+ * read into the same JSON a JSON protocol returns (members by name, lists as arrays) and
+ * inputs are written as query parameters or XML.
+ *
+ * Table JSON (`<prefix>_shapes()`): `{ id: shape }`, where a shape is
+ * `["s", element, namespace, [[name, query, element, target, flags, http], ...]]`,
+ * `["l", item, item_element]` or `["m", key, value, key_element, value_element]`, and a
+ * target is a shape id or a scalar: `@string`, `@integer`, `@number`, `@boolean`,
+ * `@timestamp`, `@blob`. Member flags are the `XML_*` constants.
+ **/
+
+/** Member flags: an XML attribute, a flattened list or map, and HTTP bindings. **/
+pub const XML_ATTRIBUTE = 1
+pub const XML_FLATTENED = 2
+pub const XML_HEADER = 4
+pub const XML_PREFIX_HEADERS = 8
+pub const XML_NOT_BODY = 16
+pub const XML_PAYLOAD = 32
+pub const XML_STATUS = 64
+
+// -- parsing ---------------------------------------------------------------------------------
+
+/** A parsed document: element `i` is `names[i]`, `texts[i]`, and spans to `ends[i]`. **/
+pub mv struct XmlDoc {
+	pub var ok = false
+	pub mv problem = ""
+	pub mv names = List<string>()
+	pub mv texts = List<string>()
+	pub mv ends = List<int>()
+	pub mv attr_owners = List<int>()
+	pub mv attr_names = List<string>()
+	pub mv attr_values = List<string>()
+
+	/** The number of elements. **/
+	pub func length = (self, out int) => self.names.length
+
+	/** Element `i`'s local name. **/
+	pub func name = (self, int i, out string) => self.names.at_or_panic(i).copy()
+
+	/** Element `i`'s own text (entities decoded). **/
+	pub func text = (self, int i, out string) => self.texts.at_or_panic(i).copy()
+
+	/** The first child of element `i` named `name` (or any child for ""), or -1. **/
+	pub func child = (self, int i, view string name, out int) {
+		const end = self.ends.at_or_panic(i)
+		var j = i + 1
+		while j < end {
+			const n = self.names.at_or_panic(j).copy()
+			if name.length == 0 || n == name {
+				return j
+			}
+			j = self.ends.at_or_panic(j)
+		}
+		return -1
+	}
+
+	/** The children of element `i` named `name` (every child for ""). **/
+	pub func children = (self, int i, view string name, out List<int>) {
+		var found = List<int>()
+		const end = self.ends.at_or_panic(i)
+		var j = i + 1
+		while j < end {
+			const n = self.names.at_or_panic(j).copy()
+			if name.length == 0 || n == name {
+				found.push(j)
+			}
+			j = self.ends.at_or_panic(j)
+		}
+		return found
+	}
+
+	/** The text of child `name` of element `i`, or "". **/
+	pub func child_text = (self, int i, view string name, out string) {
+		const c = self.child(i, name)
+		if c < 0 {
+			return ""
+		}
+		return self.texts.at_or_panic(c).copy()
+	}
+
+	/** Attribute `name` of element `i`, or null. **/
+	pub func attr = (self, int i, view string name, out string?) {
+		var k = 0
+		while k < self.attr_owners.length; k += 1 {
+			const owner = self.attr_owners.at_or_panic(k)
+			if owner == i {
+				const n = self.attr_names.at_or_panic(k).copy()
+				if n == name {
+					return self.attr_values.at_or_panic(k).copy()
+				}
+			}
+		}
+		return null
+	}
+
+	/** The first element named `name` anywhere in the document, or -1. **/
+	pub func find = (self, view string name, out int) {
+		var i = 0
+		while i < self.names.length; i += 1 {
+			const n = self.names.at_or_panic(i).copy()
+			if n == name {
+				return i
+			}
+		}
+		return -1
+	}
+}
+
+/** A name with its namespace prefix dropped (`s3:Key` -> `Key`). **/
+func xml_local = (view string name, out string) {
+	const colon = name.index_of(":")
+	if colon >= 0 {
+		return name.substring(colon + 1, name.length)
+	}
+	return name.to_string()
+}
+
+func xml_is_name_char = (int c, out bool) {
+	return c != 32 && c != 9 && c != 10 && c != 13 && c != 47 && c != 62 && c != 61 && c > 0
+}
+
+/** Text with the five entities and numeric character references decoded. **/
+pub func xml_unescape = (view string s, out string) {
+	if s.index_of("&") < 0 {
+		return s.to_string()
+	}
+	var sb = StringBuilder()
+	var i = 0
+	while i < s.length; i += 1 {
+		const c = s.char_code_at_or(i, 0)
+		var handled = false
+		if c == 38 {
+			const semi = s.index_of_from(";", i)
+			if semi > i && semi - i <= 10 {
+				const entity = s.substring(i + 1, semi)
+				const code = xml_entity(entity)
+				if code >= 0 {
+					xml_append_code_point(ref sb, code)
+					i = semi
+					handled = true
+				}
+			}
+		}
+		if !handled {
+			sb.append(c as char)
+		}
+	}
+	return sb.to_string()
+}
+
+func xml_entity = (view string e, out int) {
+	if e == "amp" {
+		return 38
+	}
+	if e == "lt" {
+		return 60
+	}
+	if e == "gt" {
+		return 62
+	}
+	if e == "quot" {
+		return 34
+	}
+	if e == "apos" {
+		return 39
+	}
+	if e.starts_with("#x") || e.starts_with("#X") {
+		var n = 0
+		var i = 2
+		while i < e.length; i += 1 {
+			const d = xml_hex(e.char_code_at_or(i, 0))
+			if d < 0 {
+				return -1
+			}
+			n = n * 16 + d
+		}
+		return n
+	}
+	if e.starts_with("#") {
+		var n = 0
+		var i = 1
+		while i < e.length; i += 1 {
+			const c = e.char_code_at_or(i, 0)
+			if c < 48 || c > 57 {
+				return -1
+			}
+			n = n * 10 + (c - 48)
+		}
+		return n
+	}
+	return -1
+}
+
+func xml_hex = (int c, out int) {
+	if c >= 48 && c <= 57 {
+		return c - 48
+	}
+	if c >= 97 && c <= 102 {
+		return c - 87
+	}
+	if c >= 65 && c <= 70 {
+		return c - 55
+	}
+	return -1
+}
+
+/** Append a code point as UTF-8. **/
+func xml_append_code_point = (ref StringBuilder sb, int cp) {
+	if cp < 128 {
+		sb.append(cp as char)
+		return
+	}
+	if cp < 2048 {
+		sb.append((192 | (cp >> 6)) as char)
+		sb.append((128 | (cp & 63)) as char)
+		return
+	}
+	if cp < 65536 {
+		sb.append((224 | (cp >> 12)) as char)
+		sb.append((128 | ((cp >> 6) & 63)) as char)
+		sb.append((128 | (cp & 63)) as char)
+		return
+	}
+	sb.append((240 | (cp >> 18)) as char)
+	sb.append((128 | ((cp >> 12) & 63)) as char)
+	sb.append((128 | ((cp >> 6) & 63)) as char)
+	sb.append((128 | (cp & 63)) as char)
+}
+
+/** Text escaped for an XML element or attribute. **/
+pub func xml_escape = (view string s, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < s.length; i += 1 {
+		const c = s.char_code_at_or(i, 0)
+		if c == 38 {
+			sb.append_string_view("&amp;")
+		}
+		if c == 60 {
+			sb.append_string_view("&lt;")
+		}
+		if c == 62 {
+			sb.append_string_view("&gt;")
+		}
+		if c == 34 {
+			sb.append_string_view("&quot;")
+		}
+		if c == 13 {
+			sb.append_string_view("&#xD;")
+		}
+		if c != 38 && c != 60 && c != 62 && c != 34 && c != 13 {
+			sb.append(c as char)
+		}
+	}
+	return sb.to_string()
+}
+
+/**
+ * Parse an XML document. Declarations, comments, processing instructions and DOCTYPEs
+ * are skipped; CDATA is text. Never panics: bad input is `ok == false` with a problem.
+ **/
+pub func xml_parse = (view string src, out XmlDoc) {
+	var d = XmlDoc()
+	var stack = List<int>()
+	var i = 0
+	const n = src.length
+	while i < n && d.problem.length == 0 {
+		const c = src.char_code_at_or(i, 0)
+		if c != 60 {
+			var next = src.index_of_from("<", i)
+			if next < 0 {
+				next = n
+			}
+			if stack.length > 0 {
+				const top = stack.at_or_panic(stack.length - 1)
+				const piece = xml_unescape(src.substring(i, next))
+				const before = d.texts.at_or_panic(top).copy()
+				d.texts.set_or_panic(top, before + piece)
+			}
+			i = next
+		} else {
+			i = xml_parse_markup(src, i, ref d, ref stack)
+		}
+	}
+	if d.problem.length == 0 && stack.length > 0 {
+		d.problem = "unclosed element <" + d.name(stack.at_or_panic(stack.length - 1)) + ">"
+	}
+	if d.problem.length == 0 && d.names.length == 0 {
+		d.problem = "no root element"
+	}
+	d.ok = d.problem.length == 0
+	return d
+}
+
+/** Parse the markup at `i` (a `<`); the position after it. **/
+func xml_parse_markup = (view string src, int i, ref XmlDoc d, ref List<int> stack, out int) {
+	const n = src.length
+	if src.substring(i, i + 9) == "<![CDATA[" {
+		var end = src.index_of_from("]]>", i + 9)
+		if end < 0 {
+			d.problem = "unterminated CDATA"
+			return n
+		}
+		if stack.length > 0 {
+			const top = stack.at_or_panic(stack.length - 1)
+			const before = d.texts.at_or_panic(top).copy()
+			d.texts.set_or_panic(top, before + src.substring(i + 9, end))
+		}
+		return end + 3
+	}
+	if src.substring(i, i + 4) == "<!--" {
+		const end = src.index_of_from("-->", i + 4)
+		if end < 0 {
+			d.problem = "unterminated comment"
+			return n
+		}
+		return end + 3
+	}
+	const second = src.char_code_at_or(i + 1, 0)
+	if second == 63 || second == 33 {
+		// <?xml ...?> or <!DOCTYPE ...>
+		const end = src.index_of_from(">", i)
+		if end < 0 {
+			d.problem = "unterminated declaration"
+			return n
+		}
+		return end + 1
+	}
+	if second == 47 {
+		const end = src.index_of_from(">", i)
+		if end < 0 {
+			d.problem = "unterminated end tag"
+			return n
+		}
+		const name = xml_local(src.substring(i + 2, end).trim())
+		if stack.length == 0 {
+			d.problem = "unexpected </" + name + ">"
+			return n
+		}
+		const top = stack.at_or_panic(stack.length - 1)
+		const open = d.names.at_or_panic(top).copy()
+		if open != name {
+			d.problem = "</" + name + "> closes <" + open + ">"
+			return n
+		}
+		stack.pop()
+		d.ends.set_or_panic(top, d.names.length)
+		return end + 1
+	}
+	// A start tag: the name, then attributes, then `>` or `/>`.
+	var j = i + 1
+	while j < n && xml_is_name_char(src.char_code_at_or(j, 0)); j += 1 {
+	}
+	const index = d.names.length
+	d.names.push(xml_local(src.substring(i + 1, j)))
+	d.texts.push("")
+	d.ends.push(index + 1)
+	while j < n {
+		const c = src.char_code_at_or(j, 0)
+		if c == 62 {
+			stack.push(index)
+			return j + 1
+		}
+		if c == 47 {
+			// Self-closing: no children.
+			const close = src.index_of_from(">", j)
+			if close < 0 {
+				d.problem = "unterminated tag"
+				return n
+			}
+			return close + 1
+		}
+		if c == 32 || c == 9 || c == 10 || c == 13 {
+			j += 1
+		} else {
+			var k = j
+			while k < n && xml_is_name_char(src.char_code_at_or(k, 0)); k += 1 {
+			}
+			const attr = src.substring(j, k)
+			while k < n && src.char_code_at_or(k, 0) != 61 && src.char_code_at_or(k, 0) != 62; k += 1 {
+			}
+			if k >= n || src.char_code_at_or(k, 0) != 61 {
+				d.problem = "attribute " + attr + " has no value"
+				return n
+			}
+			k += 1
+			while k < n && (src.char_code_at_or(k, 0) == 32 || src.char_code_at_or(k, 0) == 9 || src.char_code_at_or(k, 0) == 10); k += 1 {
+			}
+			const quote = src.char_code_at_or(k, 0)
+			if quote != 34 && quote != 39 {
+				d.problem = "attribute " + attr + " is not quoted"
+				return n
+			}
+			var qs = "\"".copy()
+			if quote == 39 {
+				qs = "'".copy()
+			}
+			const close = src.index_of_from(qs, k + 1)
+			if close < 0 {
+				d.problem = "unterminated attribute " + attr
+				return n
+			}
+			if !attr.starts_with("xmlns") {
+				d.attr_owners.push(index)
+				d.attr_names.push(xml_local(attr))
+				d.attr_values.push(xml_unescape(src.substring(k + 1, close)))
+			}
+			j = close + 1
+		}
+	}
+	d.problem = "unterminated tag <" + d.name(index) + ">"
+	return n
+}
+
+// -- shapes ----------------------------------------------------------------------------------
+
+/** A member of a structure. **/
+pub mv struct XmlMember {
+	pub mv name = ""
+	/** The query key (awsQuery / ec2Query). **/
+	pub mv query = ""
+	/** The XML element or attribute name. **/
+	pub mv element = ""
+	pub mv target = ""
+	pub var flags = 0
+	/** The header (or header prefix) an HTTP-bound member uses. **/
+	pub mv http = ""
+}
+
+/** A structure ("s"), list ("l") or map ("m"). **/
+pub mv struct XmlShape {
+	pub mv kind = ""
+	pub mv element = ""
+	pub mv namespace = ""
+	pub mv members = List<XmlMember>()
+	pub mv item = ""
+	pub mv item_element = "member"
+	pub mv key = ""
+	pub mv value = ""
+	pub mv key_element = "key"
+	pub mv value_element = "value"
+}
+
+/** The shape table of one namespace. **/
+pub mv struct XmlShapes {
+	pub mv ids = Map<string, int>()
+	pub mv shapes = List<XmlShape>()
+
+	/** Whether the table holds anything. **/
+	pub func is_empty = (self, out bool) => self.shapes.length == 0
+
+	/** The index of shape `id`, or -1 (a scalar target is -1). **/
+	pub func index_of = (self, view string id, out int) {
+		if id.starts_with("@") {
+			return -1
+		}
+		return self.ids.get_or(id.to_string(), -1)
+	}
+
+	/** The kind of target `id`: "s", "l", "m", or the scalar (`@string`, ...). **/
+	pub func kind_of = (self, view string id, out string) {
+		const i = self.index_of(id)
+		if i < 0 {
+			return id.to_string()
+		}
+		const s = self.shapes.at_or_panic(i)
+		return s.kind.copy()
+	}
+
+	// -- reading ------------------------------------------------------------------------
+
+	/** The JSON of element `node` read as `target`. **/
+	pub func read = (self, ref XmlDoc d, int node, view string target, out Value) {
+		const si = self.index_of(target)
+		if si < 0 {
+			return xml_scalar(target, d.text(node))
+		}
+		const s = self.shapes.at_or_panic(si)
+		if s.kind == "l" {
+			return self.read_items(ref d, d.children(node, ""), s.item)
+		}
+		if s.kind == "m" {
+			return self.read_entries(ref d, d.children(node, "entry"), s)
+		}
+		return self.read_struct(ref d, node, si)
+	}
+
+	/** The members of structure `si` from the children and attributes of `node`. **/
+	pub func read_struct = (self, ref XmlDoc d, int node, int si, out Value) {
+		var obj = Value.object()
+		const s = self.shapes.at_or_panic(si)
+		var i = 0
+		while i < s.members.length; i += 1 {
+			const m = s.members.at_or_panic(i)
+			const skip = XML_HEADER | XML_PREFIX_HEADERS | XML_NOT_BODY | XML_STATUS | XML_PAYLOAD
+			if (m.flags & skip) == 0 {
+				const present = self.member_present(ref d, node, m)
+				if present {
+					obj.set(m.name, self.read_member(ref d, node, m))
+				}
+			}
+		}
+		return obj
+	}
+
+	func member_present = (self, ref XmlDoc d, int node, XmlMember m, out bool) {
+		if (m.flags & XML_ATTRIBUTE) != 0 {
+			return d.attr(node, m.element) != null
+		}
+		return d.child(node, m.element) >= 0
+	}
+
+	func read_member = (self, ref XmlDoc d, int node, XmlMember m, out Value) {
+		if (m.flags & XML_ATTRIBUTE) != 0 {
+			const text = d.attr(node, m.element) ?? "".copy()
+			return xml_scalar(m.target, text)
+		}
+		if (m.flags & XML_FLATTENED) != 0 {
+			const si = self.index_of(m.target)
+			if si >= 0 {
+				const s = self.shapes.at_or_panic(si)
+				if s.kind == "l" {
+					return self.read_items(ref d, d.children(node, m.element), s.item)
+				}
+				if s.kind == "m" {
+					return self.read_entries(ref d, d.children(node, m.element), s)
+				}
+			}
+		}
+		return self.read(ref d, d.child(node, m.element), m.target)
+	}
+
+	func read_items = (self, ref XmlDoc d, List<int> nodes, view string item, out Value) {
+		var items = Value.array()
+		var i = 0
+		while i < nodes.length; i += 1 {
+			var v = self.read(ref d, nodes.at_or_panic(i), item)
+			items.push(mv v)
+		}
+		return items
+	}
+
+	func read_entries = (self, ref XmlDoc d, List<int> entries, XmlShape s, out Value) {
+		var obj = Value.object()
+		var i = 0
+		while i < entries.length; i += 1 {
+			const e = entries.at_or_panic(i)
+			const key = d.child_text(e, s.key_element)
+			const vn = d.child(e, s.value_element)
+			if vn >= 0 {
+				obj.set(key, self.read(ref d, vn, s.value))
+			} else {
+				obj.set(key, Value.str(""))
+			}
+		}
+		return obj
+	}
+
+	/** Output members bound to the HTTP status and headers, added to `obj`. **/
+	pub func read_http = (self, int si, int status, ref Headers headers, ref Value obj) {
+		const s = self.shapes.at_or_panic(si)
+		var i = 0
+		while i < s.members.length; i += 1 {
+			const m = s.members.at_or_panic(i)
+			if (m.flags & XML_STATUS) != 0 {
+				obj.set(m.name, Value.int(status))
+			}
+			if (m.flags & XML_HEADER) != 0 {
+				const v = headers.get(m.http)
+				if v != null {
+					obj.set(m.name, xml_scalar(m.target, v ?? "".copy()))
+				}
+			}
+			if (m.flags & XML_PREFIX_HEADERS) != 0 {
+				var found = Value.object()
+				const prefix = m.http.to_lowercase()
+				var h = 0
+				while h < headers.length(); h += 1 {
+					const hn = headers.name_at(h).to_lowercase()
+					if hn.starts_with(prefix) {
+						found.set(hn.substring(prefix.length, hn.length), Value.str(headers.value_at(h)))
+					}
+				}
+				if found.length() > 0 {
+					obj.set(m.name, mv found)
+				}
+			}
+		}
+	}
+
+	/** The member of structure `si` with any of `flags`, or -1. **/
+	pub func member_with = (self, int si, int flags, out int) {
+		const s = self.shapes.at_or_panic(si)
+		var i = 0
+		while i < s.members.length; i += 1 {
+			const m = s.members.at_or_panic(i)
+			if (m.flags & flags) != 0 {
+				return i
+			}
+		}
+		return -1
+	}
+
+	// -- query serialization ----------------------------------------------------------
+
+	/**
+	 * The query parameters (`key=value`, percent-encoded) of the members of structure
+	 * `target` in `v`, keys under `prefix`.
+	 **/
+	pub func query_params = (self, view string target, ref Value v, view string prefix, bool ec2, ref List<string> params) {
+		const si = self.index_of(target)
+		if si < 0 || !v.is_object() {
+			return
+		}
+		const s = self.shapes.at_or_panic(si)
+		var i = 0
+		while i < s.members.length; i += 1 {
+			const m = s.members.at_or_panic(i)
+			const k = v.index_of(m.name)
+			if k >= 0 {
+				var item = v.at(k)
+				if !item.is_null() {
+					var key = m.query.copy()
+					if prefix.length > 0 {
+						key = prefix + "." + m.query
+					}
+					self.query_value(m.target, ref item, key, ec2, (m.flags & XML_FLATTENED) != 0, ref params)
+				}
+			}
+		}
+	}
+
+	func query_value = (self, view string target, ref Value v, view string key, bool ec2, bool flat, ref List<string> params) {
+		const si = self.index_of(target)
+		if si < 0 {
+			params.push(percent_encode(key, false) + "=" + percent_encode(v.as_string(), false))
+			return
+		}
+		const s = self.shapes.at_or_panic(si)
+		if s.kind == "l" {
+			if !v.is_array() {
+				return
+			}
+			if v.length() == 0 {
+				if !ec2 {
+					params.push(percent_encode(key, false) + "=")
+				}
+				return
+			}
+			var i = 0
+			while i < v.length(); i += 1 {
+				var item = v.at(i)
+				var item_key = key + "." + s.item_element + ".\{i + 1}"
+				if ec2 || flat {
+					item_key = key + ".\{i + 1}"
+				}
+				self.query_value(s.item, ref item, item_key, ec2, false, ref params)
+			}
+			return
+		}
+		if s.kind == "m" {
+			if ec2 || !v.is_object() {
+				return
+			}
+			var i = 0
+			while i < v.length(); i += 1 {
+				var entry = key + ".entry.\{i + 1}"
+				if flat {
+					entry = key + ".\{i + 1}"
+				}
+				params.push(percent_encode(entry + "." + s.key_element, false) + "=" + percent_encode(v.key_at(i), false))
+				var item = v.at(i)
+				self.query_value(s.value, ref item, entry + "." + s.value_element, ec2, false, ref params)
+			}
+			return
+		}
+		self.query_params(target, ref v, key, ec2, ref params)
+	}
+
+	// -- XML serialization ------------------------------------------------------------
+
+	/**
+	 * `v` as element `name` of type `target` (restXml request bodies); `namespace` is the
+	 * xmlns written on it ("" for none).
+	 **/
+	pub func write = (self, view string name, view string target, ref Value v, view string namespace, ref StringBuilder sb) {
+		const si = self.index_of(target)
+		if si < 0 {
+			sb.append_string_view("<" + name + xml_xmlns(namespace) + ">")
+			sb.append_string_view(xml_escape(v.as_string()))
+			sb.append_string_view("</" + name + ">")
+			return
+		}
+		const s = self.shapes.at_or_panic(si)
+		var ns = namespace.to_string()
+		if s.namespace.length > 0 {
+			ns = s.namespace.copy()
+		}
+		if s.kind == "l" {
+			sb.append_string_view("<" + name + xml_xmlns(ns) + ">")
+			self.write_items(s.item_element, s.item, ref v, ref sb)
+			sb.append_string_view("</" + name + ">")
+			return
+		}
+		if s.kind == "m" {
+			sb.append_string_view("<" + name + xml_xmlns(ns) + ">")
+			self.write_entries("entry", s, ref v, ref sb)
+			sb.append_string_view("</" + name + ">")
+			return
+		}
+		// Attributes on the start tag, then the element members.
+		sb.append_string_view("<" + name + xml_xmlns(ns))
+		var i = 0
+		while i < s.members.length; i += 1 {
+			const m = s.members.at_or_panic(i)
+			const k = v.index_of(m.name)
+			if (m.flags & XML_ATTRIBUTE) != 0 && k >= 0 {
+				const text = v.at(k).as_string()
+				sb.append_string_view(" " + m.element + "=\"" + xml_escape(text) + "\"")
+			}
+		}
+		sb.append_string_view(">")
+		i = 0
+		while i < s.members.length; i += 1 {
+			const m = s.members.at_or_panic(i)
+			const k = v.index_of(m.name)
+			const skip = XML_ATTRIBUTE | XML_HEADER | XML_PREFIX_HEADERS | XML_NOT_BODY | XML_STATUS
+			if (m.flags & skip) == 0 && k >= 0 {
+				var item = v.at(k)
+				if !item.is_null() {
+					self.write_member(m, ref item, ref sb)
+				}
+			}
+		}
+		sb.append_string_view("</" + name + ">")
+	}
+
+	func write_member = (self, XmlMember m, ref Value v, ref StringBuilder sb) {
+		if (m.flags & XML_FLATTENED) != 0 {
+			const si = self.index_of(m.target)
+			if si >= 0 {
+				const s = self.shapes.at_or_panic(si)
+				if s.kind == "l" {
+					self.write_items(m.element, s.item, ref v, ref sb)
+					return
+				}
+				if s.kind == "m" {
+					self.write_entries(m.element, s, ref v, ref sb)
+					return
+				}
+			}
+		}
+		self.write(m.element, m.target, ref v, "", ref sb)
+	}
+
+	func write_items = (self, view string element, view string item, ref Value v, ref StringBuilder sb) {
+		var i = 0
+		while i < v.length(); i += 1 {
+			var x = v.at(i)
+			self.write(element, item, ref x, "", ref sb)
+		}
+	}
+
+	func write_entries = (self, view string element, XmlShape s, ref Value v, ref StringBuilder sb) {
+		var i = 0
+		while i < v.length(); i += 1 {
+			var key = Value.str(v.key_at(i))
+			var x = v.at(i)
+			sb.append_string_view("<" + element + ">")
+			self.write(s.key_element, "@string", ref key, "", ref sb)
+			self.write(s.value_element, s.value, ref x, "", ref sb)
+			sb.append_string_view("</" + element + ">")
+		}
+	}
+}
+
+func xml_xmlns = (view string namespace, out string) {
+	if namespace.length == 0 {
+		return ""
+	}
+	return " xmlns=\"" + xml_escape(namespace) + "\""
+}
+
+/** A scalar's JSON from its text: numbers and booleans typed, the rest strings. **/
+pub func xml_scalar = (view string target, view string text, out Value) {
+	if target == "@integer" || target == "@number" {
+		const t = text.trim()
+		if t.length == 0 {
+			return Value()
+		}
+		return Value.number(t)
+	}
+	if target == "@boolean" {
+		return Value.bool(text.trim() == "true")
+	}
+	return Value.str(text)
+}
+
+/** The shape table in its JSON (empty when it doesn't parse). **/
+pub func xml_shapes = (view string json, out XmlShapes) {
+	var t = XmlShapes()
+	const parsed = json_parse(json)
+	if !parsed.ok {
+		return t
+	}
+	var i = 0
+	while i < parsed.value.length(); i += 1 {
+		const d = parsed.value.at(i)
+		var s = XmlShape()
+		s.kind = d.at(0).as_string()
+		if s.kind == "s" {
+			s.element = d.at(1).as_string()
+			s.namespace = d.at(2).as_string()
+			const members = d.at(3)
+			var j = 0
+			while j < members.length(); j += 1 {
+				const md = members.at(j)
+				var m = XmlMember()
+				m.name = md.at(0).as_string()
+				m.query = md.at(1).as_string()
+				m.element = md.at(2).as_string()
+				m.target = md.at(3).as_string()
+				m.flags = md.at(4).as_int()
+				m.http = md.at(5).as_string()
+				s.members.push(mv m)
+			}
+		}
+		if s.kind == "l" {
+			s.item = d.at(1).as_string()
+			s.item_element = d.at(2).as_string()
+		}
+		if s.kind == "m" {
+			s.key = d.at(1).as_string()
+			s.value = d.at(2).as_string()
+			s.key_element = d.at(3).as_string()
+			s.value_element = d.at(4).as_string()
+		}
+		t.ids.set(parsed.value.key_at(i), t.shapes.length)
+		t.shapes.push(mv s)
+	}
+	return t
+}

@@ -480,3 +480,92 @@ pub func test_aws_rest = (ref Tester t) {
 	t.expect(first_line(req) == "GET https://lambda.eu-west-1.amazonaws.com/2015-03-31/functions/my%20fn?Qualifier=v%201", first_line(req))
 	t.expect(req.contains("Signature=c87dc3d6ae58d20b0a895d8881761ec45efd8940b8257001937f9bbc966331c0\n"), req)
 }
+
+func code_error = (view string code, int categories, out ErrorDef) {
+	var e = error_def(code, categories, false, false)
+	var m = Matcher()
+	m.code = code.to_string()
+	e.matchers.push(mv m)
+	return e
+}
+
+pub func test_aws_query = (ref Tester t) {
+	var c = aws_client("awsQuery", "sts", "sts", "AWSSecurityTokenServiceV20110615")
+	c.config.aws_version = "2011-06-15"
+	c.xml = xml_shapes("{\"In\":[\"s\",\"In\",\"\",[[\"RoleArn\",\"RoleArn\",\"RoleArn\",\"@string\",0,\"\"],[\"Tags\",\"Tags\",\"Tags\",\"TagList\",0,\"\"]]],\"TagList\":[\"l\",\"Tag\",\"member\"],\"Tag\":[\"s\",\"Tag\",\"\",[[\"Key\",\"Key\",\"Key\",\"@string\",0,\"\"],[\"Value\",\"Value\",\"Value\",\"@string\",0,\"\"]]],\"Out\":[\"s\",\"Out\",\"\",[[\"Arn\",\"Arn\",\"Arn\",\"@string\",0,\"\"],[\"Count\",\"Count\",\"Count\",\"@integer\",0,\"\"]]]}")
+	c.script.reply_with(200, "<AssumeRoleResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><AssumeRoleResult><Arn>arn:x</Arn><Count>3</Count></AssumeRoleResult><ResponseMetadata><RequestId>r</RequestId></ResponseMetadata></AssumeRoleResponse>", "Content-Type", "text/xml")
+	c.script.reply_with(403, "<ErrorResponse><Error><Type>Sender</Type><Code>AccessDenied</Code><Message>no</Message></Error></ErrorResponse>", "Content-Type", "text/xml")
+	var op = Operation("AssumeRole", "POST", "/")
+	op.member("RoleArn", "RoleArn", Bind.body, true, false)
+	op.member("Tags", "Tags", Bind.body, false, false)
+	op.xml_input = "In"
+	op.xml_output = "Out"
+	op.error_def(code_error("AccessDenied", AUTH_ERROR))
+	var input = Value.object()
+	input.set("RoleArn", Value.str("r1"))
+	var tags = Value.array()
+	var tag = Value.object()
+	tag.set("Key", Value.str("k"))
+	tag.set("Value", Value.str("a b"))
+	tags.push(mv tag)
+	input.set("Tags", mv tags)
+	const ok = call_text(ref c, op.deep_copy(), ref input)
+	t.expect(ok == "{\"Arn\":\"arn:x\",\"Count\":3}", ok)
+	const req = last_request()
+	t.expect(first_line(req) == "POST https://sts.us-east-1.amazonaws.com/", first_line(req))
+	t.expect(req.ends_with("\n\nAction=AssumeRole&Version=2011-06-15&RoleArn=r1&Tags.member.1.Key=k&Tags.member.1.Value=a%20b"), req)
+	t.expect(req.contains("content-type: application/x-www-form-urlencoded; charset=utf-8\n"), "form content type")
+	const denied = call_text(ref c, mv op, ref input)
+	t.expect(denied == "AccessDenied 403: no", denied)
+}
+
+func s3_client = (out Client) {
+	var c = aws_client("restXml", "s3", "s3", "AmazonS3")
+	c.config.aws_xml_namespace = "http://s3.amazonaws.com/doc/2006-03-01/"
+	c.xml = xml_shapes("{\"PutIn\":[\"s\",\"PutIn\",\"\",[[\"Bucket\",\"Bucket\",\"Bucket\",\"@string\",16,\"\"],[\"Tagging\",\"Tagging\",\"Tagging\",\"Tagging\",32,\"\"]]],\"Tagging\":[\"s\",\"Tagging\",\"\",[[\"TagSet\",\"TagSet\",\"TagSet\",\"TagSet\",0,\"\"]]],\"TagSet\":[\"l\",\"Tag\",\"Tag\"],\"Tag\":[\"s\",\"Tag\",\"\",[[\"Key\",\"Key\",\"Key\",\"@string\",0,\"\"],[\"Value\",\"Value\",\"Value\",\"@string\",0,\"\"]]],\"HeadOut\":[\"s\",\"HeadOut\",\"\",[[\"ETag\",\"ETag\",\"ETag\",\"@string\",4,\"ETag\"],[\"ContentLength\",\"ContentLength\",\"ContentLength\",\"@integer\",4,\"Content-Length\"]]],\"ListOut\":[\"s\",\"ListBucketResult\",\"\",[[\"Name\",\"Name\",\"Name\",\"@string\",0,\"\"],[\"Contents\",\"Contents\",\"Contents\",\"ObjList\",2,\"\"]]],\"ObjList\":[\"l\",\"Obj\",\"member\"],\"Obj\":[\"s\",\"Obj\",\"\",[[\"Key\",\"Key\",\"Key\",\"@string\",0,\"\"],[\"Size\",\"Size\",\"Size\",\"@integer\",0,\"\"]]]}")
+	return c
+}
+
+pub func test_aws_rest_xml = (ref Tester t) {
+	var c = s3_client()
+	c.script.reply(200, "")
+	c.script.reply_with(200, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>b</Name><Contents><Key>k</Key><Size>5</Size></Contents><Contents><Key>j</Key><Size>0</Size></Contents></ListBucketResult>", "Content-Type", "application/xml")
+	c.script.reply_with(200, "", "ETag", "\"e1\"")
+	c.script.reply_with(404, "<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>", "Content-Type", "application/xml")
+	c.script.reply(404, "")
+
+	var put = Operation("PutBucketTagging", "PUT", "/{Bucket}?tagging")
+	put.member("Bucket", "Bucket", Bind.label, true, false)
+	put.member("Tagging", "Tagging", Bind.payload, true, false)
+	put.xml_input = "PutIn"
+	var input = Value.object()
+	input.set("Bucket", Value.str("b"))
+	const tagging = json_parse("{\"TagSet\":[{\"Key\":\"a\",\"Value\":\"1\"}]}")
+	input.set("Tagging", tagging.value.deep_copy())
+	const put_out = call_text(ref c, mv put, ref input)
+	t.expect(put_out == "{}", put_out)
+	const req = last_request()
+	t.expect(first_line(req) == "PUT https://s3.us-east-1.amazonaws.com/b?tagging", first_line(req))
+	t.expect(req.ends_with("\n\n<Tagging xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><TagSet><Tag><Key>a</Key><Value>1</Value></Tag></TagSet></Tagging>"), req)
+	t.expect(req.contains("x-amz-content-sha256: ") && req.contains("content-type: application/xml\n"), req)
+
+	var list = Operation("ListObjects", "GET", "/{Bucket}")
+	list.member("Bucket", "Bucket", Bind.label, true, false)
+	list.xml_output = "ListOut"
+	const listed = call_text(ref c, mv list, ref input)
+	t.expect(listed == "{\"Name\":\"b\",\"Contents\":[{\"Key\":\"k\",\"Size\":5},{\"Key\":\"j\",\"Size\":0}]}", listed)
+
+	var head = Operation("HeadObject", "HEAD", "/{Bucket}/{Key+}")
+	head.member("Bucket", "Bucket", Bind.label, true, false)
+	head.member("Key", "Key", Bind.label, true, false)
+	head.xml_output = "HeadOut"
+	head.error_def(code_error("NoSuchKey", NOT_FOUND_ERROR))
+	input.set("Key", Value.str("a/b c"))
+	const headed = call_text(ref c, head.deep_copy(), ref input)
+	t.expect(headed == "{\"ETag\":\"\\\"e1\\\"\"}", headed)
+	t.expect(first_line(last_request()) == "HEAD https://s3.us-east-1.amazonaws.com/b/a/b%20c", first_line(last_request()))
+	const missing = call_text(ref c, head.deep_copy(), ref input)
+	t.expect(missing == "NoSuchKey 404: The specified key does not exist.", missing)
+	const bare = call_text(ref c, mv head, ref input)
+	t.expect(bare.starts_with("NotFound 404"), bare)
+}

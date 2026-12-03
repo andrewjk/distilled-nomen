@@ -107,6 +107,9 @@ pub mv struct ProviderConfig {
 	pub mv aws_signing_name = ""
 	pub mv aws_endpoint_prefix = ""
 	pub mv aws_target_prefix = ""
+	/** awsQuery / ec2Query: the API version; restXml: the service's xmlns. **/
+	pub mv aws_version = ""
+	pub mv aws_xml_namespace = ""
 	/** GraphQL providers: the endpoint path, its Accept header, the options that carry
 	 * credentials (one must be set, else `graphql_missing`) and the errors matched by
 	 * `errors[0].extensions.code` (and message). **/
@@ -333,6 +336,10 @@ pub mv struct Client {
 	var oauth_refresh_at_ms = 0
 	/** Provider glue's own state (Questrade's rotated tokens). **/
 	pub mv Value glue_state = Value.object()
+	/** The descriptor table of a gRPC provider (Distilled/Proto.nm); empty otherwise. **/
+	pub mv proto = ProtoTable()
+	/** The XML shape table of an AWS query or XML service (Distilled/Xml.nm). **/
+	pub mv xml = XmlShapes()
 
 	/** Set option `name` (an unknown name is a `ConfigError` on the next call). **/
 	pub func set = (ref self, view string name, view string value) {
@@ -1066,6 +1073,9 @@ pub mv struct Client {
 		var attempt = 0
 		while true {
 			var res = self.send(ref req)
+			if self.config.glue.length > 0 {
+				glue_response(ref self, ref op, ref res)
+			}
 			var result = self.decode(ref op, ref res)
 			// Arms assign, and the returns come after the match: returning from inside an
 			// arm of a match on an mv Result in a loop double-frees on aarch64 (FOLLOWUP.md).

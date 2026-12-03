@@ -1,0 +1,75 @@
+import Distilled
+import System
+import System::Test
+
+func descriptors = (out string) {
+	return "{\"messages\":{\"t.Inner\":[[1,\"name\",\"string\"]],\"t.Msg\":[[1,\"id\",\"int32\"],[2,\"big\",\"int64\"],[3,\"tags\",\"string\",0,1],[4,\"inner\",\"message\",\"t.Inner\"],[5,\"kind\",\"enum\",\"t.Kind\"],[6,\"labels\",\"map\",[\"string\",\"string\"]],[7,\"nums\",\"uint32\",0,1],[8,\"ratio\",\"double\"],[9,\"data\",\"bytes\"],[10,\"flag\",\"bool\"],[11,\"opt\",\"string\",0,0,1]]},\"enums\":{\"t.Kind\":{\"KIND_UNSPECIFIED\":0,\"KIND_A\":1}},\"methods\":{\"/t.Svc/Get\":[\"t.Msg\",\"t.Msg\"]}}"
+}
+
+func from_hex = (view string hex, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i + 1 < hex.length; i += 2 {
+		const hi = hex_digit_value(hex.char_code_at_or(i, 0))
+		const lo = hex_digit_value(hex.char_code_at_or(i + 1, 0))
+		sb.append((hi * 16 + lo) as char)
+	}
+	return sb.to_string()
+}
+
+func hex_digit_value = (int c, out int) {
+	if c <= 57 {
+		return c - 48
+	}
+	return c - 87
+}
+
+pub func test_encode = (ref Tester t) {
+	const table = proto_table(descriptors())
+	t.expect(table.messages.length == 2 && table.method_index("/t.Svc/Get") == 0, "table")
+	const parsed = json_parse("{\"id\":-2,\"big\":\"9007199254740993\",\"tags\":[\"a\",\"b\"],\"inner\":{\"name\":\"x\"},\"kind\":\"KIND_A\",\"labels\":{\"k\":\"v\"},\"nums\":[1,300],\"ratio\":1.5,\"data\":\"AAE=\",\"flag\":true}")
+	var input = parsed.value.deep_copy()
+	var st = ProtoStatus()
+	const bytes = table.encode("t.Msg", ref input, ref st)
+	t.expect(st.problem.length == 0, st.problem)
+	const hex = hex_of(bytes)
+	t.expect(hex == "08feffffffffffffffff011081808080808080101a01611a016222030a0178280132060a016b1201763a0301ac0241000000000000f83f4a0200015001", hex)
+	const back = table.decode("t.Msg", bytes, ref st).encode()
+	t.expect(back == "{\"id\":-2,\"big\":\"9007199254740993\",\"tags\":[\"a\",\"b\"],\"inner\":{\"name\":\"x\"},\"kind\":\"KIND_A\",\"labels\":{\"k\":\"v\"},\"nums\":[1,300],\"ratio\":1.5,\"data\":\"AAE=\",\"flag\":true}", back)
+}
+
+pub func test_decode_defaults = (ref Tester t) {
+	const table = proto_table(descriptors())
+	var st = ProtoStatus()
+	const empty = table.decode("t.Msg", "", ref st).encode()
+	t.expect(empty == "{\"id\":0,\"big\":\"0\",\"tags\":[],\"kind\":\"KIND_UNSPECIFIED\",\"labels\":{},\"nums\":[],\"ratio\":0,\"data\":\"\",\"flag\":false}", empty)
+	// Unknown field 15 (varint) is skipped; an unpacked repeated uint32 is read too.
+	const odd = table.decode("t.Msg", from_hex("7805380738084109"), ref st)
+	t.expect(odd.field("nums").encode() == "[7,8]", odd.field("nums").encode())
+	t.expect(st.problem.length > 0, "a truncated double fails")
+}
+
+pub func test_floats = (ref Tester t) {
+	const lat = proto_float_value(proto_parse_u64("0") | proto_bits_of_text("37.7749", 11, 52), 11, 52).encode()
+	t.expect(lat == "37.7749", lat)
+	const bits = hex_of(from_hex("d0d556ec2fe34240"))
+	var st = ProtoStatus()
+	const table = proto_table("{\"messages\":{\"R\":[[6,\"latitude\",\"double\"],[7,\"longitude\",\"double\"]]},\"enums\":{},\"methods\":{}}")
+	const r = table.decode("R", from_hex("31d0d556ec2fe34240" + "3950fc1873d79a5ec0"), ref st).encode()
+	t.expect(r == "{\"latitude\":37.7749,\"longitude\":-122.4194}", r + " " + bits + " " + st.problem)
+	t.expect(proto_format_float(0.000001) == "0.000001", proto_format_float(0.000001))
+	t.expect(proto_format_float(12345678.0) == "12345678", proto_format_float(12345678.0))
+	t.expect(proto_format_float(0.5) == "0.5", proto_format_float(0.5))
+}
+
+pub func test_grpc_web = (ref Tester t) {
+	const framed = grpc_frame("ab")
+	t.expect(hex_of(framed) == "00000000026162", hex_of(framed))
+	const body = framed + from_hex("8000000027") + "grpc-status: 5\r\ngrpc-message: no%20vm\r\n"
+	const frames = grpc_web_frames(body)
+	t.expect(frames.ok && frames.messages.length == 1 && frames.has_trailers, frames.problem)
+	t.expect((frames.trailers.get("grpc-status") ?? "".copy()) == "5", "status trailer")
+	t.expect(grpc_message_decode(frames.trailers.get("grpc-message") ?? "".copy()) == "no vm", "message")
+	t.expect(grpc_http_status(5) == 404 && grpc_status_name(5) == "NOT_FOUND", "names")
+	t.expect(grpc_http_status(99) == 500, "unknown code")
+}
