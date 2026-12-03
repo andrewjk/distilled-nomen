@@ -1,0 +1,108 @@
+import Distilled
+import System
+import System::Test
+
+func descriptors = (out string) {
+	return "{\"messages\":{\"t.Req\":[[1,\"id\",\"string\"]],\"t.Vm\":[[1,\"name\",\"string\"],[2,\"vcpu\",\"uint32\"]],\"t.Line\":[[1,\"text\",\"string\"]]},\"enums\":{},\"methods\":{\"/t.Svc/Get\":[\"t.Req\",\"t.Vm\"],\"/t.Svc/Logs\":[\"t.Req\",\"t.Line\",1]}}"
+}
+
+func grpc_client = (out Client) {
+	var c = Client()
+	c.config.title = "Test"
+	c.config.glue = "grpc_web"
+	c.config.option("base_url", "https://api.example.com", "", false, false)
+	c.config.unknown_tag = "UnknownTestError"
+	c.config.message_pointers.push("/message")
+	c.read_process_env = false
+	c.retry = RetryPolicy.none()
+	c.scripted = true
+	c.proto = proto_table(descriptors())
+	return c
+}
+
+func bytes_of = (view string hex, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i + 1 < hex.length; i += 2 {
+		const hi = nibble(hex.char_code_at_or(i, 0))
+		const lo = nibble(hex.char_code_at_or(i + 1, 0))
+		sb.append((hi * 16 + lo) as char)
+	}
+	return sb.to_string()
+}
+
+func nibble = (int c, out int) {
+	if c <= 57 {
+		return c - 48
+	}
+	return c - 87
+}
+
+func trailer = (view string text, out string) {
+	var sb = StringBuilder()
+	sb.append(128 as char)
+	sb.append(0 as char)
+	sb.append(0 as char)
+	sb.append(0 as char)
+	sb.append(text.length as char)
+	sb.append_string_view(text)
+	return sb.to_string()
+}
+
+func call_text = (ref Client c, mv Operation op, ref Value input, out string) {
+	return match c.call(ref input, mv op) {
+		case .ok(v) -> v.encode()
+		case .fail(e) -> match e {
+			case .failed(info) -> info.tag + " \{info.status}: " + info.message
+		}
+	}
+}
+
+func get_op = (view string path, out Operation) {
+	var op = Operation("Get", "POST", path)
+	op.member("id", "id", Bind.body, false, false)
+	return op
+}
+
+pub func test_grpc_web_unary = (ref Tester t) {
+	var c = grpc_client()
+	const ok = grpc_frame(bytes_of("0a0161")) + trailer("grpc-status: 0\r\n")
+	c.script.reply_with(200, ok, "Content-Type", "application/grpc-web+proto")
+	var input = Value.object()
+	input.set("id", Value.str("vm1"))
+	const got = call_text(ref c, get_op("/t.Svc/Get"), ref input)
+	t.expect(got == "{\"name\":\"a\",\"vcpu\":0}", got)
+	const req = scripted_requests.at_or_panic(scripted_requests.length - 1).copy()
+	t.expect(req.starts_with("POST https://api.example.com/t.Svc/Get\n"), req)
+	t.expect(req.contains("content-type: application/grpc-web+proto\n") && req.contains("x-grpc-web: 1\n"), req)
+	const body = req.substring(req.index_of("\n\n") + 2, req.length)
+	t.expect(hex_of(body) == "00000000050a03766d31", hex_of(body))
+}
+
+pub func test_grpc_web_failures = (ref Tester t) {
+	var c = grpc_client()
+	c.script.reply_with(200, trailer("grpc-status: 5\r\ngrpc-message: no%20vm\r\n"), "Content-Type", "application/grpc-web+proto")
+	c.script.reply_with(200, grpc_frame(bytes_of("0a0161")), "Content-Type", "application/grpc-web")
+	c.script.reply(200, "{}")
+	c.script.reply(503, "upstream down")
+	var input = Value.object()
+	const missing = call_text(ref c, get_op("/t.Svc/Get"), ref input)
+	t.expect(missing == "NotFound 404: no vm", missing)
+	const no_status = call_text(ref c, get_op("/t.Svc/Get"), ref input)
+	t.expect(no_status == "InternalServerError 500: server ended the call without a grpc-status", no_status)
+	const not_grpc = call_text(ref c, get_op("/t.Svc/Get"), ref input)
+	t.expect(not_grpc == "InternalServerError 500: unexpected content-type \"application/json\"", not_grpc)
+	const down = call_text(ref c, get_op("/t.Svc/Get"), ref input)
+	t.expect(down.starts_with("ServiceUnavailable 503"), down)
+	const unknown = call_text(ref c, get_op("/t.Svc/Nope"), ref input)
+	t.expect(unknown.starts_with("ConfigError"), unknown)
+}
+
+pub func test_grpc_web_stream = (ref Tester t) {
+	var c = grpc_client()
+	const lines = grpc_frame(bytes_of("0a0178")) + grpc_frame(bytes_of("0a0179")) + trailer("grpc-status: 0\r\n")
+	c.script.reply_with(200, lines, "Content-Type", "application/grpc-web+proto")
+	var input = Value.object()
+	const got = call_text(ref c, get_op("/t.Svc/Logs"), ref input)
+	t.expect(got == "{\"items\":[{\"text\":\"x\"},{\"text\":\"y\"}]}", got)
+}

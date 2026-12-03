@@ -333,6 +333,8 @@ pub mv struct Client {
 	var oauth_refresh_at_ms = 0
 	/** Provider glue's own state (Questrade's rotated tokens). **/
 	pub mv Value glue_state = Value.object()
+	/** The descriptor table of a gRPC provider (Distilled/Proto.nm); empty otherwise. **/
+	pub mv proto = ProtoTable()
 
 	/** Set option `name` (an unknown name is a `ConfigError` on the next call). **/
 	pub func set = (ref self, view string name, view string value) {
@@ -1066,6 +1068,9 @@ pub mv struct Client {
 		var attempt = 0
 		while true {
 			var res = self.send(ref req)
+			if self.config.glue.length > 0 {
+				glue_response(ref self, ref op, ref res)
+			}
 			var result = self.decode(ref op, ref res)
 			// Arms assign, and the returns come after the match: returning from inside an
 			// arm of a match on an mv Result in a loop double-frees on aarch64 (FOLLOWUP.md).

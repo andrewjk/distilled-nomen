@@ -27,6 +27,11 @@ for pkg in $pkgs; do
 	if [ $# -eq 1 ]; then
 		mkdir -p "src/Distilled/$type"
 		"$gen" "$1" "$provider" "$type" "src/Distilled/$type"
+		# gRPC providers (boxd): the descriptor table the client's proto_table reads.
+		if grep -q '^	"proto"' "$provider"; then
+			prefix=$(sed -n 's/^func \(.*\)_client = (out Client) {$/\1/p' "src/Distilled/$type/$type.nm")
+			python3 scripts/proto_descriptors.py "$pkg" "src/Distilled/$type" "$prefix"
+		fi
 	else
 		for model in "$@"; do
 			name=$(pascal "$(basename "$model" .json)")

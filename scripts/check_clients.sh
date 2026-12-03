@@ -16,6 +16,7 @@ if [ $# -gt 0 ]; then providers="$*"; else providers=$(cd src/Distilled && ls -d
 	for p in $providers; do
 		for f in src/Distilled/"$p"/*.nm src/Distilled/"$p"/*/*.nm; do
 			[ -e "$f" ] || continue
+			[ "$(basename "$f")" = Descriptors.nm ] && continue
 			ns=$(dirname "${f#src/}" | sed 's|/|::|g')
 			echo "import $ns"
 		done
@@ -26,6 +27,7 @@ if [ $# -gt 0 ]; then providers="$*"; else providers=$(cd src/Distilled && ls -d
 		for f in src/Distilled/"$p"/*.nm src/Distilled/"$p"/*/*.nm; do
 			[ -e "$f" ] || continue
 			struct=$(sed -n 's/^pub mv struct \([A-Za-z0-9_]*\) {.*/\1/p' "$f" | head -1)
+			[ -n "$struct" ] || continue
 			echo "	var v_$struct = $struct()"
 			echo "	v_$struct.set(\"base_url\", \"https://smoke.test\")"
 		done

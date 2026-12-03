@@ -1275,6 +1275,9 @@ func cloudflare_classify = (ref FailureInfo info, out ApiError) {
 
 /** Sign `req` for providers that sign requests. **/
 pub func glue_sign = (ref Client c, ref Operation op, ref HttpRequest req, out ApiError) {
+	if c.config.glue == "grpc_web" {
+		return grpc_web_request(ref c, ref op, ref req)
+	}
 	if c.config.glue == "tencentcloud" {
 		return tencent_sign(ref c, ref op, ref req)
 	}
@@ -1621,4 +1624,126 @@ func aws_classify = (ref FailureInfo info, out ApiError) {
 		return builtin_error("InternalServerError", SERVER_ERROR, true, false)
 	}
 	return ApiError()
+}
+
+/**
+ * Rewrite a raw response before it is decoded (gRPC-Web replies become the JSON a REST
+ * operation would have got).
+ **/
+pub func glue_response = (ref Client c, ref Operation op, ref HttpResponse res) {
+	if c.config.glue == "grpc_web" {
+		grpc_web_response(ref c, ref op, ref res)
+	}
+}
+
+// -- gRPC-Web (boxd) ----------------------------------------------------------------------
+// Each operation is `POST /<package>.<Service>/<Method>` with a proto3 JSON body; the body
+// is transcoded to one protobuf message in one gRPC-Web frame (Distilled/Proto.nm), and
+// the reply's messages back to JSON. A non-zero grpc-status becomes a JSON failure
+// `{ code, status, message, details }` at the HTTP status grpc-gateway maps the code to,
+// so status errors and retries behave as for REST (core protocol-grpc.ts).
+
+func grpc_web_request = (ref Client c, ref Operation op, ref HttpRequest req, out ApiError) {
+	const mi = c.proto.method_index(op.uri)
+	if mi < 0 {
+		return config_error("operation", "no gRPC method at " + op.uri)
+	}
+	const method = c.proto.methods.at_or_panic(mi)
+	var body = Value.object()
+	if req.body.length > 0 {
+		const parsed = json_parse(req.body)
+		if parsed.ok {
+			body = parsed.value.deep_copy()
+		}
+	}
+	var st = ProtoStatus()
+	const bytes = c.proto.encode(method.request, ref body, ref st)
+	if st.problem.length > 0 {
+		return invalid_input(method.request, st.problem)
+	}
+	req.body = grpc_frame(bytes)
+	req.headers.put("Content-Type", "application/grpc-web+proto")
+	req.headers.put("Accept", "application/grpc-web+proto")
+	req.headers.put("X-Grpc-Web", "1")
+	return ApiError()
+}
+
+/** Replace a reply with gRPC status `code` as JSON. **/
+func grpc_fail = (ref HttpResponse res, int code, view string message) {
+	var body = Value.object()
+	body.set("code", Value.int(code))
+	body.set("status", Value.str(grpc_status_name(code)))
+	if message.length > 0 {
+		body.set("message", Value.str(message))
+	} else {
+		body.set("message", Value.str(grpc_status_name(code)))
+	}
+	body.set("details", Value.array())
+	res.status = grpc_http_status(code)
+	res.body = body.encode()
+	res.headers.put("Content-Type", "application/json")
+}
+
+func grpc_web_response = (ref Client c, ref Operation op, ref HttpResponse res) {
+	// No reply, or not 200: the REST decoder classifies it by its HTTP status.
+	if !res.ok || res.status != 200 {
+		return
+	}
+	const ctype = (res.headers.get("content-type") ?? "".copy()).to_lowercase()
+	if !ctype.starts_with("application/grpc") {
+		grpc_fail(ref res, 2, "unexpected content-type \"" + ctype + "\"")
+		return
+	}
+	const frames = grpc_web_frames(res.body)
+	if !frames.ok {
+		grpc_fail(ref res, 13, frames.problem)
+		return
+	}
+	// The status is in the trailers frame, or in the headers of a trailers-only reply.
+	var status_text = frames.trailers.get("grpc-status") ?? "".copy()
+	var message = frames.trailers.get("grpc-message") ?? "".copy()
+	if !frames.has_trailers && frames.messages.length == 0 {
+		status_text = res.headers.get("grpc-status") ?? "".copy()
+		message = res.headers.get("grpc-message") ?? "".copy()
+	}
+	if status_text.length == 0 {
+		grpc_fail(ref res, 13, "server ended the call without a grpc-status")
+		return
+	}
+	const code = int.parse(status_text.trim())
+	if code != 0 {
+		grpc_fail(ref res, code, grpc_message_decode(message))
+		return
+	}
+	const mi = c.proto.method_index(op.uri)
+	if mi < 0 {
+		grpc_fail(ref res, 12, "no gRPC method at " + op.uri)
+		return
+	}
+	const method = c.proto.methods.at_or_panic(mi)
+	var st = ProtoStatus()
+	var result = Value.object()
+	if method.stream {
+		// A server stream's plain call collects every message: `{ items: [...] }`.
+		var items = Value.array()
+		var i = 0
+		while i < frames.messages.length; i += 1 {
+			const data = frames.messages.at_or_panic(i).copy()
+			var item = c.proto.decode(method.response, data, ref st)
+			items.push(mv item)
+		}
+		result.set("items", mv items)
+	} else {
+		var data = "".copy()
+		if frames.messages.length > 0 {
+			data = frames.messages.at_or_panic(0).copy()
+		}
+		result = c.proto.decode(method.response, data, ref st)
+	}
+	if st.problem.length > 0 {
+		grpc_fail(ref res, 13, st.problem)
+		return
+	}
+	res.body = result.encode()
+	res.headers.put("Content-Type", "application/json")
 }

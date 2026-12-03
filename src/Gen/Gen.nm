@@ -973,6 +973,12 @@ pub func generate = (ref Value model, Value provider, view string type_name, out
 	var c = StringBuilder()
 	c.append_string_view("func \{prefix}_client = (out Client) {\n\tvar c = Client()\n")
 	c.append_string_view("\tc.config.title = \{nomen_quote(title)}\n")
+	if provider.has("proto") {
+		// gRPC-Web: bodies transcoded with the descriptor table scripts/generate.sh writes
+		// next to the client (Descriptors.nm); the hooks are in Distilled/Glue.nm.
+		c.append_string_view("\tc.config.glue = \"grpc_web\"\n")
+		c.append_string_view("\tc.proto = proto_table(\{prefix}_descriptors())\n")
+	}
 	var option_names = List<string>()
 	var readme_options = StringBuilder()
 	const auth = provider.field("auth")
