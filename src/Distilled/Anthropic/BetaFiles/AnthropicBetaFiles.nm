@@ -129,6 +129,7 @@ func anthropic_beta_files_op_list_files = (out Operation) {
 
 func anthropic_beta_files_op_upload_file = (out Operation) {
 	var op = Operation("UploadFile", "POST", "/v1/files")
+	op.content_type = "multipart"
 	op.member("anthropicBeta", "anthropic-beta", Bind.header, false, false)
 	op.member("anthropicVersion", "anthropic-version", Bind.header, false, false)
 	op.member("anthropicWorkspaceId", "anthropic-workspace-id", Bind.header, false, false)

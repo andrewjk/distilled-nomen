@@ -121,6 +121,7 @@ func anthropic_beta_skills_client = (out Client) {
 
 func anthropic_beta_skills_op_create_skill = (out Operation) {
 	var op = Operation("CreateSkill", "POST", "/v1/skills")
+	op.content_type = "multipart"
 	op.member("anthropicBeta", "anthropic-beta", Bind.header, false, false)
 	op.member("anthropicVersion", "anthropic-version", Bind.header, false, false)
 	op.member("anthropicWorkspaceId", "anthropic-workspace-id", Bind.header, false, false)
@@ -131,6 +132,7 @@ func anthropic_beta_skills_op_create_skill = (out Operation) {
 
 func anthropic_beta_skills_op_create_skill_version = (out Operation) {
 	var op = Operation("CreateSkillVersion", "POST", "/v1/skills/{skill_id}/versions")
+	op.content_type = "multipart"
 	op.member("skill_id", "skill_id", Bind.label, true, false)
 	op.member("anthropicBeta", "anthropic-beta", Bind.header, false, false)
 	op.member("anthropicVersion", "anthropic-version", Bind.header, false, false)
