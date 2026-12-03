@@ -18,6 +18,7 @@ import Distilled::Polar
 import Distilled::Porkbun
 import Distilled::Posthog::AccountRelationshipDefinitions
 import Distilled::Prisma
+import Distilled::Proxmox::Access
 import Distilled::RedisCloud
 import Distilled::Remote
 import Distilled::Render
@@ -277,6 +278,22 @@ pub func test_smoke_prisma = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.prisma.io/v1/me", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_token\n"), "auth")
+}
+
+pub func test_smoke_proxmox = (ref Tester t) {
+	var c = ProxmoxAccess()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("endpoint", "https://smoke.test")
+	c.set("token_id", "test_token_id")
+	c.set("token_secret", "test_token_secret")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_access(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/access", first_line(req))
 }
 
 pub func test_smoke_rediscloud = (ref Tester t) {
