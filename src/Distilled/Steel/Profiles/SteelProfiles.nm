@@ -88,6 +88,7 @@ func steel_profiles_client = (out Client) {
 
 func steel_profiles_op_create_profile = (out Operation) {
 	var op = Operation("CreateProfile", "POST", "/v1/profiles")
+	op.content_type = "multipart"
 	op.member("dimensions", "dimensions", Bind.body, false, false)
 	op.member("projectId", "projectId", Bind.body, false, false)
 	op.member("proxyUrl", "proxyUrl", Bind.body, false, false)
@@ -164,6 +165,7 @@ func steel_profiles_op_list_profiles = (out Operation) {
 
 func steel_profiles_op_update_profile = (out Operation) {
 	var op = Operation("UpdateProfile", "PATCH", "/v1/profiles/{id}")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("projectId", "projectId", Bind.query, false, false)
 	op.member("dimensions", "dimensions", Bind.body, false, false)

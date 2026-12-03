@@ -276,6 +276,7 @@ func posthog_llm_skills_op_list_llm_skills_manifests = (out Operation) {
 
 func posthog_llm_skills_op_llm_skills_import_create = (out Operation) {
 	var op = Operation("LlmSkillsImportCreate", "POST", "/api/projects/{project_id}/llm_skills/import/")
+	op.content_type = "form-urlencoded"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	return op

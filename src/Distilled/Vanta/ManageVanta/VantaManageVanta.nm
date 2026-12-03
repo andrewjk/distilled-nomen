@@ -2512,6 +2512,7 @@ func vanta_manage_vanta_op_create_document = (out Operation) {
 
 func vanta_manage_vanta_op_create_document_resource = (out Operation) {
 	var op = Operation("CreateDocumentResource", "POST", "/knowledge-base/resources/documents")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	op.member("title", "title", Bind.body, true, false)
 	op.member("description", "description", Bind.body, false, false)
@@ -2527,6 +2528,7 @@ func vanta_manage_vanta_op_create_document_resource = (out Operation) {
 
 func vanta_manage_vanta_op_create_file_questionnaire = (out Operation) {
 	var op = Operation("CreateFileQuestionnaire", "POST", "/customer-trust/questionnaires/file")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	op.member("displayName", "displayName", Bind.body, true, false)
 	op.member("ownerAssignment", "ownerAssignment", Bind.body, false, false)
@@ -2625,6 +2627,7 @@ func vanta_manage_vanta_op_create_trust_center_faq = (out Operation) {
 
 func vanta_manage_vanta_op_create_trust_center_resource = (out Operation) {
 	var op = Operation("CreateTrustCenterResource", "POST", "/trust-centers/{slugId}/resources")
+	op.content_type = "multipart"
 	op.member("slugId", "slugId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("title", "title", Bind.body, true, false)
@@ -4303,6 +4306,7 @@ func vanta_manage_vanta_op_remove_vendor_finding_mappings = (out Operation) {
 
 func vanta_manage_vanta_op_replace_document_resource_file = (out Operation) {
 	var op = Operation("ReplaceDocumentResourceFile", "POST", "/knowledge-base/resources/documents/{id}/upload")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	return op
@@ -4370,6 +4374,7 @@ func vanta_manage_vanta_op_set_owner_for_document = (out Operation) {
 
 func vanta_manage_vanta_op_set_status_for_vendor = (out Operation) {
 	var op = Operation("SetStatusForVendor", "POST", "/vendors/{vendorId}/set-status")
+	op.content_type = "multipart"
 	op.member("vendorId", "vendorId", Bind.label, true, false)
 	op.member("status", "status", Bind.body, true, false)
 	return op
@@ -4784,6 +4789,7 @@ func vanta_manage_vanta_op_update_webpage_resource = (out Operation) {
 
 func vanta_manage_vanta_op_upload_compliance_framework_badge = (out Operation) {
 	var op = Operation("UploadComplianceFrameworkBadge", "POST", "/trust-centers/{slugId}/compliance-frameworks/{frameworkId}/badge")
+	op.content_type = "multipart"
 	op.member("slugId", "slugId", Bind.label, true, false)
 	op.member("frameworkId", "frameworkId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
@@ -4792,6 +4798,7 @@ func vanta_manage_vanta_op_upload_compliance_framework_badge = (out Operation) {
 
 func vanta_manage_vanta_op_upload_contract = (out Operation) {
 	var op = Operation("UploadContract", "POST", "/contracts")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	op.member("executedDate", "executedDate", Bind.body, false, false)
 	op.member("accountId", "accountId", Bind.body, false, false)
@@ -4801,6 +4808,7 @@ func vanta_manage_vanta_op_upload_contract = (out Operation) {
 
 func vanta_manage_vanta_op_upload_document_for_assessment = (out Operation) {
 	var op = Operation("UploadDocumentForAssessment", "POST", "/vendors/{vendorId}/assessments/{assessmentId}/documents")
+	op.content_type = "multipart"
 	op.member("vendorId", "vendorId", Bind.label, true, false)
 	op.member("assessmentId", "assessmentId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
@@ -4812,6 +4820,7 @@ func vanta_manage_vanta_op_upload_document_for_assessment = (out Operation) {
 
 func vanta_manage_vanta_op_upload_document_for_security_review = (out Operation) {
 	var op = Operation("UploadDocumentForSecurityReview", "POST", "/vendors/{vendorId}/security-reviews/{securityReviewId}/documents")
+	op.content_type = "multipart"
 	op.member("vendorId", "vendorId", Bind.label, true, false)
 	op.member("securityReviewId", "securityReviewId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
@@ -4823,6 +4832,7 @@ func vanta_manage_vanta_op_upload_document_for_security_review = (out Operation)
 
 func vanta_manage_vanta_op_upload_document_to_vendor = (out Operation) {
 	var op = Operation("UploadDocumentToVendor", "POST", "/vendors/{vendorId}/documents")
+	op.content_type = "multipart"
 	op.member("vendorId", "vendorId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("type", "type", Bind.body, true, false)
@@ -4833,6 +4843,7 @@ func vanta_manage_vanta_op_upload_document_to_vendor = (out Operation) {
 
 func vanta_manage_vanta_op_upload_file_for_document = (out Operation) {
 	var op = Operation("UploadFileForDocument", "POST", "/documents/{documentId}/uploads")
+	op.content_type = "multipart"
 	op.member("documentId", "documentId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("effectiveAtDate", "effectiveAtDate", Bind.body, false, false)
@@ -4842,6 +4853,7 @@ func vanta_manage_vanta_op_upload_file_for_document = (out Operation) {
 
 func vanta_manage_vanta_op_upload_trust_center_favicon = (out Operation) {
 	var op = Operation("UploadTrustCenterFavicon", "POST", "/trust-centers/{slugId}/favicon")
+	op.content_type = "multipart"
 	op.member("slugId", "slugId", Bind.label, true, false)
 	op.member("favicon", "favicon", Bind.body, true, false)
 	return op

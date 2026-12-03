@@ -5907,12 +5907,14 @@ func metabase_op_create_ee_content_diagnostics_invalidate = (out Operation) {
 
 func metabase_op_create_ee_content_translation_upload_dictionary = (out Operation) {
 	var op = Operation("CreateEeContentTranslationUploadDictionary", "POST", "/api/ee/content-translation/upload-dictionary")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	return op
 }
 
 func metabase_op_create_ee_custom_viz_plugin = (out Operation) {
 	var op = Operation("CreateEeCustomVizPlugin", "POST", "/api/ee/custom-viz-plugin")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	return op
 }
@@ -6143,6 +6145,7 @@ func metabase_op_create_ee_serialization_export = (out Operation) {
 
 func metabase_op_create_ee_serialization_import = (out Operation) {
 	var op = Operation("CreateEeSerializationImport", "POST", "/api/ee/serialization/import")
+	op.content_type = "multipart"
 	op.member("continue_on_error", "continue_on_error", Bind.query, false, false)
 	op.member("full_stacktrace", "full_stacktrace", Bind.query, false, false)
 	op.member("reindex", "reindex", Bind.query, false, false)
@@ -6828,6 +6831,7 @@ func metabase_op_create_slack_bug_report = (out Operation) {
 
 func metabase_op_create_table_append_csv = (out Operation) {
 	var op = Operation("CreateTableAppendCsv", "POST", "/api/table/{id}/append-csv")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("collection_id", "collection_id", Bind.body, false, false)
 	op.member("file", "file", Bind.body, true, false)
@@ -6842,6 +6846,7 @@ func metabase_op_create_table_discard_value = (out Operation) {
 
 func metabase_op_create_table_replace_csv = (out Operation) {
 	var op = Operation("CreateTableReplaceCsv", "POST", "/api/table/{id}/replace-csv")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("collection_id", "collection_id", Bind.body, false, false)
 	op.member("file", "file", Bind.body, true, false)
@@ -6963,6 +6968,7 @@ func metabase_op_create_transform_tag = (out Operation) {
 
 func metabase_op_create_upload_csv = (out Operation) {
 	var op = Operation("CreateUploadCsv", "POST", "/api/upload/csv")
+	op.content_type = "multipart"
 	op.member("collection_id", "collection_id", Bind.body, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	return op
@@ -10086,6 +10092,7 @@ func metabase_op_put_ee_custom_viz_plugin = (out Operation) {
 
 func metabase_op_put_ee_custom_viz_plugin_bundle = (out Operation) {
 	var op = Operation("PutEeCustomVizPluginBundle", "PUT", "/api/ee/custom-viz-plugin/{id}/bundle")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	return op

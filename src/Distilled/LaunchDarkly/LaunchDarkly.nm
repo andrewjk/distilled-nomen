@@ -2974,6 +2974,7 @@ func launch_darkly_op_create_big_segment_export = (out Operation) {
 
 func launch_darkly_op_create_big_segment_import = (out Operation) {
 	var op = Operation("CreateBigSegmentImport", "POST", "/api/v2/segments/{projectKey}/{environmentKey}/{segmentKey}/imports")
+	op.content_type = "multipart"
 	op.member("projectKey", "projectKey", Bind.label, true, false)
 	op.member("environmentKey", "environmentKey", Bind.label, true, false)
 	op.member("segmentKey", "segmentKey", Bind.label, true, false)
@@ -3525,6 +3526,7 @@ func launch_darkly_op_create_team = (out Operation) {
 
 func launch_darkly_op_create_team_member = (out Operation) {
 	var op = Operation("CreateTeamMember", "POST", "/api/v2/teams/{teamKey}/members")
+	op.content_type = "multipart"
 	op.member("teamKey", "teamKey", Bind.label, true, false)
 	op.member("file", "file", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)

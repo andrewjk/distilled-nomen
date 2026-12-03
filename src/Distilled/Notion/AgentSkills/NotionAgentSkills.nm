@@ -103,6 +103,7 @@ func notion_agent_skills_op_list_plugins = (out Operation) {
 
 func notion_agent_skills_op_upload_skill = (out Operation) {
 	var op = Operation("UploadSkill", "POST", "/v1/ai/skills/{id}/upload")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	return op

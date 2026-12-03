@@ -505,6 +505,7 @@ func coinflow_withdraw_op_create_kyc_attested = (out Operation) {
 
 func coinflow_withdraw_op_create_kyc_document = (out Operation) {
 	var op = Operation("CreateKycDocument", "POST", "/withdraw/kyc-doc")
+	op.content_type = "multipart"
 	op.member("email", "email", Bind.body, true, false)
 	op.member("country", "country", Bind.body, true, false)
 	op.member("idType", "idType", Bind.body, true, false)
@@ -927,6 +928,7 @@ func coinflow_withdraw_op_start_paypal_login = (out Operation) {
 
 func coinflow_withdraw_op_upload_kyc_attested_documents = (out Operation) {
 	var op = Operation("UploadKycAttestedDocuments", "POST", "/withdraw/kyc/attested/documents")
+	op.content_type = "multipart"
 	op.member("idFront", "idFront", Bind.body, true, false)
 	op.member("idBack", "idBack", Bind.body, false, false)
 	op.member("selfie", "selfie", Bind.body, false, false)

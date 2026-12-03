@@ -3299,6 +3299,7 @@ func mercury_op_update_webhook = (out Operation) {
 
 func mercury_op_upload_recipient_attachment = (out Operation) {
 	var op = Operation("UploadRecipientAttachment", "POST", "/recipient/{recipientId}/attachments")
+	op.content_type = "multipart"
 	op.member("recipientId", "recipientId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -3316,6 +3317,7 @@ func mercury_op_upload_recipient_attachment = (out Operation) {
 
 func mercury_op_upload_transaction_attachment = (out Operation) {
 	var op = Operation("UploadTransactionAttachment", "POST", "/transaction/{transactionId}/attachments")
+	op.content_type = "multipart"
 	op.member("transactionId", "transactionId", Bind.label, true, false)
 	op.member("attachmentType", "attachmentType", Bind.body, false, false)
 	op.member("file", "file", Bind.body, true, false)

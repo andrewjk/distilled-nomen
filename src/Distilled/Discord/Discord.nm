@@ -1610,6 +1610,7 @@ func discord_op_create_guild_soundboard_sound = (out Operation) {
 
 func discord_op_create_guild_sticker = (out Operation) {
 	var op = Operation("CreateGuildSticker", "POST", "/guilds/{guild_id}/stickers")
+	op.content_type = "multipart"
 	op.member("guild_id", "guild_id", Bind.label, true, false)
 	op.member("name", "name", Bind.body, true, false)
 	op.member("tags", "tags", Bind.body, true, false)
@@ -4162,6 +4163,7 @@ func discord_op_update_guild_widget_settings = (out Operation) {
 
 func discord_op_update_invite_target_users = (out Operation) {
 	var op = Operation("UpdateInviteTargetUsers", "PUT", "/invites/{code}/target-users")
+	op.content_type = "multipart"
 	op.member("code", "code", Bind.label, true, false)
 	op.member("target_users_file", "target_users_file", Bind.body, true, false)
 	var e_0 = error_def("NotFound", BAD_REQUEST_ERROR, false, false)
@@ -4403,6 +4405,7 @@ func discord_op_update_webhook_message = (out Operation) {
 
 func discord_op_upload_application_attachment = (out Operation) {
 	var op = Operation("UploadApplicationAttachment", "POST", "/applications/{application_id}/attachment")
+	op.content_type = "multipart"
 	op.member("application_id", "application_id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	var e_0 = error_def("NotFound", BAD_REQUEST_ERROR, false, false)

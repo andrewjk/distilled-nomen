@@ -148,6 +148,7 @@ func steel_extensions_op_list_extensions = (out Operation) {
 
 func steel_extensions_op_update_extension = (out Operation) {
 	var op = Operation("UpdateExtension", "PUT", "/v1/extensions/{extensionId}")
+	op.content_type = "multipart"
 	op.member("extensionId", "extensionId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, false, false)
 	op.member("url", "url", Bind.body, false, false)
@@ -176,6 +177,7 @@ func steel_extensions_op_update_extension = (out Operation) {
 
 func steel_extensions_op_upload_extension = (out Operation) {
 	var op = Operation("UploadExtension", "POST", "/v1/extensions")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, false, false)
 	op.member("url", "url", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)

@@ -6885,6 +6885,7 @@ func apache_superset_op_get_widget_type_control_schema = (out Operation) {
 
 func apache_superset_op_import_asset = (out Operation) {
 	var op = Operation("ImportAsset", "POST", "/api/v1/assets/import/")
+	op.content_type = "multipart"
 	op.member("bundle", "bundle", Bind.body, false, false)
 	op.member("encrypted_extra_secrets", "encrypted_extra_secrets", Bind.body, false, false)
 	op.member("overwrite", "overwrite", Bind.body, false, false)
@@ -6908,6 +6909,7 @@ func apache_superset_op_import_asset = (out Operation) {
 
 func apache_superset_op_import_chart = (out Operation) {
 	var op = Operation("ImportChart", "POST", "/api/v1/chart/import/")
+	op.content_type = "multipart"
 	op.member("encrypted_extra_secrets", "encrypted_extra_secrets", Bind.body, false, false)
 	op.member("formData", "formData", Bind.body, false, false)
 	op.member("overwrite", "overwrite", Bind.body, false, false)
@@ -6930,6 +6932,7 @@ func apache_superset_op_import_chart = (out Operation) {
 
 func apache_superset_op_import_dashboard = (out Operation) {
 	var op = Operation("ImportDashboard", "POST", "/api/v1/dashboard/import/")
+	op.content_type = "multipart"
 	op.member("encrypted_extra_secrets", "encrypted_extra_secrets", Bind.body, false, false)
 	op.member("formData", "formData", Bind.body, false, false)
 	op.member("overwrite", "overwrite", Bind.body, false, false)
@@ -6953,6 +6956,7 @@ func apache_superset_op_import_dashboard = (out Operation) {
 
 func apache_superset_op_import_database = (out Operation) {
 	var op = Operation("ImportDatabase", "POST", "/api/v1/database/import/")
+	op.content_type = "multipart"
 	op.member("encrypted_extra_secrets", "encrypted_extra_secrets", Bind.body, false, false)
 	op.member("formData", "formData", Bind.body, false, false)
 	op.member("overwrite", "overwrite", Bind.body, false, false)
@@ -6975,6 +6979,7 @@ func apache_superset_op_import_database = (out Operation) {
 
 func apache_superset_op_import_dataset = (out Operation) {
 	var op = Operation("ImportDataset", "POST", "/api/v1/dataset/import/")
+	op.content_type = "multipart"
 	op.member("encrypted_extra_secrets", "encrypted_extra_secrets", Bind.body, false, false)
 	op.member("formData", "formData", Bind.body, false, false)
 	op.member("overwrite", "overwrite", Bind.body, false, false)
@@ -6999,6 +7004,7 @@ func apache_superset_op_import_dataset = (out Operation) {
 
 func apache_superset_op_import_saved_query = (out Operation) {
 	var op = Operation("ImportSavedQuery", "POST", "/api/v1/saved_query/import/")
+	op.content_type = "multipart"
 	op.member("encrypted_extra_secrets", "encrypted_extra_secrets", Bind.body, false, false)
 	op.member("formData", "formData", Bind.body, false, false)
 	op.member("overwrite", "overwrite", Bind.body, false, false)
@@ -7021,6 +7027,7 @@ func apache_superset_op_import_saved_query = (out Operation) {
 
 func apache_superset_op_import_theme = (out Operation) {
 	var op = Operation("ImportTheme", "POST", "/api/v1/theme/import/")
+	op.content_type = "multipart"
 	op.member("formData", "formData", Bind.body, false, false)
 	op.member("overwrite", "overwrite", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -9623,6 +9630,7 @@ func apache_superset_op_update_tag = (out Operation) {
 
 func apache_superset_op_upload_database = (out Operation) {
 	var op = Operation("UploadDatabase", "POST", "/api/v1/database/{pk}/upload/")
+	op.content_type = "multipart"
 	op.member("pk", "pk", Bind.label, true, false)
 	op.member("already_exists", "already_exists", Bind.body, false, false)
 	op.member("column_data_types", "column_data_types", Bind.body, false, false)
@@ -9665,6 +9673,7 @@ func apache_superset_op_upload_database = (out Operation) {
 
 func apache_superset_op_upload_database_metadata = (out Operation) {
 	var op = Operation("UploadDatabaseMetadata", "POST", "/api/v1/database/upload_metadata/")
+	op.content_type = "multipart"
 	op.member("delimiter", "delimiter", Bind.body, false, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("header_row", "header_row", Bind.body, false, false)

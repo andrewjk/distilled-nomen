@@ -1257,6 +1257,7 @@ func resend_resend_op_create_contact = (out Operation) {
 
 func resend_resend_op_create_contact_import = (out Operation) {
 	var op = Operation("CreateContactImport", "POST", "/contacts/imports")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	op.member("column_map", "column_map", Bind.body, false, false)
 	op.member("on_conflict", "on_conflict", Bind.body, false, false)

@@ -379,6 +379,7 @@ func vanta_build_integrations_op_put_windows_user_computer = (out Operation) {
 
 func vanta_build_integrations_op_upload_file_for_document = (out Operation) {
 	var op = Operation("UploadFileForDocument", "POST", "/v1/documents/{documentId}/uploads")
+	op.content_type = "multipart"
 	op.member("documentId", "documentId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("effectiveAtDate", "effectiveAtDate", Bind.body, false, false)

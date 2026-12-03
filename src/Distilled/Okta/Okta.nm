@@ -17674,6 +17674,7 @@ func okta_op_update_user_type = (out Operation) {
 
 func okta_op_upload_application_logo = (out Operation) {
 	var op = Operation("UploadApplicationLogo", "POST", "/api/v1/apps/{appId}/logo")
+	op.content_type = "multipart"
 	op.member("appId", "appId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -17696,6 +17697,7 @@ func okta_op_upload_application_logo = (out Operation) {
 
 func okta_op_upload_brand_theme_background_image = (out Operation) {
 	var op = Operation("UploadBrandThemeBackgroundImage", "POST", "/api/v1/brands/{brandId}/themes/{themeId}/background-image")
+	op.content_type = "multipart"
 	op.member("brandId", "brandId", Bind.label, true, false)
 	op.member("themeId", "themeId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
@@ -17719,6 +17721,7 @@ func okta_op_upload_brand_theme_background_image = (out Operation) {
 
 func okta_op_upload_brand_theme_favicon = (out Operation) {
 	var op = Operation("UploadBrandThemeFavicon", "POST", "/api/v1/brands/{brandId}/themes/{themeId}/favicon")
+	op.content_type = "multipart"
 	op.member("brandId", "brandId", Bind.label, true, false)
 	op.member("themeId", "themeId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
@@ -17742,6 +17745,7 @@ func okta_op_upload_brand_theme_favicon = (out Operation) {
 
 func okta_op_upload_brand_theme_logo = (out Operation) {
 	var op = Operation("UploadBrandThemeLogo", "POST", "/api/v1/brands/{brandId}/themes/{themeId}/logo")
+	op.content_type = "multipart"
 	op.member("brandId", "brandId", Bind.label, true, false)
 	op.member("themeId", "themeId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)

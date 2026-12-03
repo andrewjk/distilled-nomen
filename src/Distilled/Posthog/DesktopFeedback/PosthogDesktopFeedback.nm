@@ -61,6 +61,7 @@ func posthog_desktop_feedback_client = (out Client) {
 
 func posthog_desktop_feedback_op_create_desktop_feedback = (out Operation) {
 	var op = Operation("CreateDesktopFeedback", "POST", "/api/projects/{project_id}/desktop_feedback/")
+	op.content_type = "form-urlencoded"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("response", "response", Bind.body, true, false)
 	op.member("source", "source", Bind.body, true, false)

@@ -1383,6 +1383,7 @@ func squarespace_op_update_webhook_subscription = (out Operation) {
 
 func squarespace_op_upload_product_image = (out Operation) {
 	var op = Operation("UploadProductImage", "POST", "/v2/commerce/products/{productId}/images")
+	op.content_type = "multipart"
 	op.member("productId", "productId", Bind.label, true, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
 	var m_0_0 = Matcher()

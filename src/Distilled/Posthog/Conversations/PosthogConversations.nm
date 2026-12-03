@@ -409,6 +409,7 @@ func posthog_conversations_op_create_conversations_tickets_ai_rerun = (out Opera
 
 func posthog_conversations_op_create_conversations_tickets_attachment = (out Operation) {
 	var op = Operation("CreateConversationsTicketsAttachment", "POST", "/api/projects/{project_id}/conversations/tickets/{id}/attachments/")
+	op.content_type = "multipart"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("id", "id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)

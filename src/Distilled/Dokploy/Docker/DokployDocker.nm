@@ -448,6 +448,7 @@ func dokploy_docker_op_stop_docker_container = (out Operation) {
 
 func dokploy_docker_op_upload_docker_file_to_container = (out Operation) {
 	var op = Operation("UploadDockerFileToContainer", "POST", "/docker.uploadFileToContainer")
+	op.content_type = "multipart"
 	op.member("containerId", "containerId", Bind.body, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("destinationPath", "destinationPath", Bind.body, true, false)

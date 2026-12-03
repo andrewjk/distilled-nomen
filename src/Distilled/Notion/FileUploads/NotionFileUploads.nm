@@ -121,6 +121,7 @@ func notion_file_uploads_op_list_file_uploads = (out Operation) {
 
 func notion_file_uploads_op_send_file_upload = (out Operation) {
 	var op = Operation("SendFileUpload", "POST", "/v1/file_uploads/{file_upload_id}/send")
+	op.content_type = "multipart"
 	op.member("file_upload_id", "file_upload_id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("part_number", "part_number", Bind.body, false, false)

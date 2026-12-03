@@ -7225,6 +7225,7 @@ func render_op_upsert_owner_metrics_stream = (out Operation) {
 
 func render_op_validate_blueprint = (out Operation) {
 	var op = Operation("ValidateBlueprint", "POST", "/blueprints/validate")
+	op.content_type = "multipart"
 	op.member("ownerId", "ownerId", Bind.body, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)

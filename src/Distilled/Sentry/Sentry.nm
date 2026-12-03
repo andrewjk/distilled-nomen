@@ -8562,6 +8562,7 @@ func sentry_op_update_team_external_team = (out Operation) {
 
 func sentry_op_upload_organization_chunks = (out Operation) {
 	var op = Operation("UploadOrganizationChunks", "POST", "/organizations/{organization_id_or_slug}/chunk-upload/")
+	op.content_type = "multipart"
 	op.member("organization_id_or_slug", "organization_id_or_slug", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -8584,6 +8585,7 @@ func sentry_op_upload_organization_chunks = (out Operation) {
 
 func sentry_op_upload_organization_release_file = (out Operation) {
 	var op = Operation("UploadOrganizationReleaseFile", "POST", "/organizations/{organization_id_or_slug}/releases/{version}/files/")
+	op.content_type = "multipart"
 	op.member("organization_id_or_slug", "organization_id_or_slug", Bind.label, true, false)
 	op.member("version", "version", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
@@ -8645,6 +8647,7 @@ func sentry_op_upload_project_preprod_artifact_snapshot = (out Operation) {
 
 func sentry_op_upload_project_release_file = (out Operation) {
 	var op = Operation("UploadProjectReleaseFile", "POST", "/projects/{organization_id_or_slug}/{project_id_or_slug}/releases/{version}/files/")
+	op.content_type = "multipart"
 	op.member("organization_id_or_slug", "organization_id_or_slug", Bind.label, true, false)
 	op.member("project_id_or_slug", "project_id_or_slug", Bind.label, true, false)
 	op.member("version", "version", Bind.label, true, false)

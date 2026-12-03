@@ -324,6 +324,7 @@ func posthog_email_subscriptions_op_messaging_categories_import_from_customerio_
 
 func posthog_email_subscriptions_op_messaging_categories_import_preferences_csv_create = (out Operation) {
 	var op = Operation("MessagingCategoriesImportPreferencesCsvCreate", "POST", "/api/projects/{project_id}/messaging_categories/import_preferences_csv/")
+	op.content_type = "form-urlencoded"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("key", "key", Bind.body, true, false)
 	op.member("name", "name", Bind.body, true, false)

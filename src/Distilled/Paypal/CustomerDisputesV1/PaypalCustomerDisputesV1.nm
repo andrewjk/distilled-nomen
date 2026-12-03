@@ -150,6 +150,7 @@ func paypal_customer_disputes_v1_client = (out Client) {
 
 func paypal_customer_disputes_v1_op_disputes_accept_claim = (out Operation) {
 	var op = Operation("DisputesAcceptClaim", "POST", "/v1/customer/disputes/{id}/accept-claim")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("accept_claim_document", "accept-claim-document", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -179,6 +180,7 @@ func paypal_customer_disputes_v1_op_disputes_accept_offer = (out Operation) {
 
 func paypal_customer_disputes_v1_op_disputes_acknowledge_return_item = (out Operation) {
 	var op = Operation("DisputesAcknowledgeReturnItem", "POST", "/v1/customer/disputes/{id}/acknowledge-return-item")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("acknowledgement_document", "acknowledgement_document", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -213,6 +215,7 @@ func paypal_customer_disputes_v1_op_disputes_adjudicate = (out Operation) {
 
 func paypal_customer_disputes_v1_op_disputes_appeal = (out Operation) {
 	var op = Operation("DisputesAppeal", "POST", "/v1/customer/disputes/{id}/appeal")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("evidence_file", "evidence-file", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -281,6 +284,7 @@ func paypal_customer_disputes_v1_op_disputes_make_offer = (out Operation) {
 
 func paypal_customer_disputes_v1_op_disputes_provide_evidence = (out Operation) {
 	var op = Operation("DisputesProvideEvidence", "POST", "/v1/customer/disputes/{id}/provide-evidence")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("evidence_file", "evidence-file", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -293,6 +297,7 @@ func paypal_customer_disputes_v1_op_disputes_provide_evidence = (out Operation) 
 
 func paypal_customer_disputes_v1_op_disputes_provide_supporting_info = (out Operation) {
 	var op = Operation("DisputesProvideSupportingInfo", "POST", "/v1/customer/disputes/{id}/provide-supporting-info")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("supporting_document", "supporting document", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -332,6 +337,7 @@ func paypal_customer_disputes_v1_op_disputes_require_evidence = (out Operation) 
 
 func paypal_customer_disputes_v1_op_disputes_send_message = (out Operation) {
 	var op = Operation("DisputesSendMessage", "POST", "/v1/customer/disputes/{id}/send-message")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("message_document", "message_document", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)

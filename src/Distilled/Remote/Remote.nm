@@ -2828,6 +2828,7 @@ func remote_op_create_direct_offboarding = (out Operation) {
 
 func remote_op_create_document = (out Operation) {
 	var op = Operation("CreateDocument", "POST", "/v1/documents")
+	op.content_type = "multipart"
 	op.member("employment_id", "employment_id", Bind.body, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("sub_type", "sub_type", Bind.body, false, false)
@@ -2847,6 +2848,7 @@ func remote_op_create_document = (out Operation) {
 
 func remote_op_create_employee_document = (out Operation) {
 	var op = Operation("CreateEmployeeDocument", "POST", "/v1/employee/documents")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	op.member("sub_type", "sub_type", Bind.body, false, false)
 	op.member("type", "type", Bind.body, false, false)
@@ -8103,6 +8105,7 @@ func remote_op_patch_v2_employments_employment_id2 = (out Operation) {
 
 func remote_op_post_v1_employments_employment_id_risk_reserve_proof_of_payments = (out Operation) {
 	var op = Operation("PostV1EmploymentsEmploymentIdRiskReserveProofOfPayments", "POST", "/v1/employments/{employment_id}/risk-reserve-proof-of-payments")
+	op.content_type = "multipart"
 	op.member("employment_id", "employment_id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	var e_0 = error_def("NotFound", BAD_REQUEST_ERROR, false, false)

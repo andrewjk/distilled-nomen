@@ -82,6 +82,7 @@ func posthog_uploaded_media_client = (out Client) {
 
 func posthog_uploaded_media_op_create_uploaded_media = (out Operation) {
 	var op = Operation("CreateUploadedMedia", "POST", "/api/projects/{project_id}/uploaded_media/")
+	op.content_type = "multipart"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("image", "image", Bind.body, true, false)
 	op.member("purpose", "purpose", Bind.body, false, false)

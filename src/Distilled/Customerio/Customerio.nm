@@ -1528,6 +1528,7 @@ func customerio_op_check_collection_source = (out Operation) {
 
 func customerio_op_create_asset = (out Operation) {
 	var op = Operation("CreateAsset", "POST", "/v1/assets/files")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	op.member("name", "name", Bind.body, false, false)
 	op.member("parent_folder_id", "parent_folder_id", Bind.body, false, false)

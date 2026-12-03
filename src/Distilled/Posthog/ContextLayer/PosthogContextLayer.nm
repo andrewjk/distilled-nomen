@@ -167,6 +167,7 @@ func posthog_context_layer_op_context_layer_proposals_apply_create = (out Operat
 
 func posthog_context_layer_op_create_context_layer_commit = (out Operation) {
 	var op = Operation("CreateContextLayerCommit", "POST", "/api/organizations/{organization_id}/context_layer/commits/")
+	op.content_type = "form-urlencoded"
 	op.member("organization_id", "organization_id", Bind.label, true, false)
 	op.member("bundle", "bundle", Bind.body, true, false)
 	op.member("summary", "summary", Bind.body, false, false)

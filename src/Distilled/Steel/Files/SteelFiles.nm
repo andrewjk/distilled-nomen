@@ -235,6 +235,7 @@ func steel_files_op_list_global_files = (out Operation) {
 
 func steel_files_op_upload_file = (out Operation) {
 	var op = Operation("UploadFile", "POST", "/v1/sessions/{sessionId}/files")
+	op.content_type = "multipart"
 	op.member("sessionId", "sessionId", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("path", "path", Bind.body, false, false)
@@ -263,6 +264,7 @@ func steel_files_op_upload_file = (out Operation) {
 
 func steel_files_op_upload_global_file = (out Operation) {
 	var op = Operation("UploadGlobalFile", "POST", "/v1/files")
+	op.content_type = "multipart"
 	op.member("file", "file", Bind.body, true, false)
 	op.member("path", "path", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)

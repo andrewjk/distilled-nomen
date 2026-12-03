@@ -293,6 +293,7 @@ func posthog_warehouse_tables_op_warehouse_tables_copy_access_rules_to_history_t
 
 func posthog_warehouse_tables_op_warehouse_tables_create_from_file_create = (out Operation) {
 	var op = Operation("WarehouseTablesCreateFromFileCreate", "POST", "/api/projects/{project_id}/warehouse_tables/create_from_file/")
+	op.content_type = "multipart"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("notebook_cell", "notebook_cell", Bind.body, false, false)
 	op.member("file_format", "file_format", Bind.body, true, false)
@@ -364,6 +365,7 @@ func posthog_warehouse_tables_op_warehouse_tables_replace_file_create = (out Ope
 
 func posthog_warehouse_tables_op_warehouse_tables_replace_with_file_create = (out Operation) {
 	var op = Operation("WarehouseTablesReplaceWithFileCreate", "POST", "/api/projects/{project_id}/warehouse_tables/{id}/replace_with_file/")
+	op.content_type = "multipart"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("id", "id", Bind.label, true, false)
 	op.member("notebook_cell", "notebook_cell", Bind.body, false, false)
@@ -402,6 +404,7 @@ func posthog_warehouse_tables_op_warehouse_tables_update_schema_create = (out Op
 
 func posthog_warehouse_tables_op_warehouse_tables_upload_file_create = (out Operation) {
 	var op = Operation("WarehouseTablesUploadFileCreate", "POST", "/api/projects/{project_id}/warehouse_tables/upload_file/")
+	op.content_type = "multipart"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("file", "file", Bind.body, true, false)
 	op.member("file_format", "file_format", Bind.body, true, false)

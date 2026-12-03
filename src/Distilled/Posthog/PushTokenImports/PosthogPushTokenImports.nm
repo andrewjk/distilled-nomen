@@ -82,6 +82,7 @@ func posthog_push_token_imports_client = (out Client) {
 
 func posthog_push_token_imports_op_create_push_token_import = (out Operation) {
 	var op = Operation("CreatePushTokenImport", "POST", "/api/projects/{project_id}/push_token_imports/")
+	op.content_type = "form-urlencoded"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("integration_id", "integration_id", Bind.body, true, false)
 	op.member("device_token_file", "device_token_file", Bind.body, true, false)

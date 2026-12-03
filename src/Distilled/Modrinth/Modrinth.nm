@@ -581,6 +581,7 @@ func modrinth_client = (out Client) {
 
 func modrinth_op_add_files_to_version = (out Operation) {
 	var op = Operation("AddFilesToVersion", "POST", "/version/{id}/file")
+	op.content_type = "multipart"
 	op.member("id", "id", Bind.label, true, false)
 	op.member("data", "data", Bind.body, false, false)
 	var e_0 = error_def("NotFound", BAD_REQUEST_ERROR, false, false)
@@ -665,6 +666,7 @@ func modrinth_op_check_project_validity = (out Operation) {
 
 func modrinth_op_create_project = (out Operation) {
 	var op = Operation("CreateProject", "POST", "/project")
+	op.content_type = "multipart"
 	op.member("data", "data", Bind.body, true, false)
 	op.member("icon", "icon", Bind.body, false, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
@@ -677,6 +679,7 @@ func modrinth_op_create_project = (out Operation) {
 
 func modrinth_op_create_version = (out Operation) {
 	var op = Operation("CreateVersion", "POST", "/version")
+	op.content_type = "multipart"
 	op.member("data", "data", Bind.body, true, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)
 	var m_0_0 = Matcher()

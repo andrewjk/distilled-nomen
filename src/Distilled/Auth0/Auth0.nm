@@ -12008,6 +12008,7 @@ func auth0_op_post_users_exports = (out Operation) {
 
 func auth0_op_post_users_imports = (out Operation) {
 	var op = Operation("PostUsersImports", "POST", "/jobs/users-imports")
+	op.content_type = "multipart"
 	op.member("users", "users", Bind.body, true, false)
 	op.member("connection_id", "connection_id", Bind.body, true, false)
 	op.member("upsert", "upsert", Bind.body, false, false)

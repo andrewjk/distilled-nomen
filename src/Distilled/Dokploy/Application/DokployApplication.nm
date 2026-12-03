@@ -314,6 +314,7 @@ func dokploy_application_op_disconnect_application_git_provider = (out Operation
 
 func dokploy_application_op_drop_application_deployment = (out Operation) {
 	var op = Operation("DropApplicationDeployment", "POST", "/application.dropDeployment")
+	op.content_type = "multipart"
 	op.member("applicationId", "applicationId", Bind.body, true, false)
 	op.member("zip", "zip", Bind.body, true, false)
 	op.member("dropBuildPath", "dropBuildPath", Bind.body, false, false)

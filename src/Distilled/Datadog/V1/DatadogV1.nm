@@ -4217,6 +4217,7 @@ func datadog_v1_op_update_webhooks_integration_custom_variable = (out Operation)
 
 func datadog_v1_op_upload_id_p_for_org = (out Operation) {
 	var op = Operation("UploadIdPForOrg", "POST", "/api/v1/org/{public_id}/idp_metadata")
+	op.content_type = "multipart"
 	op.member("public_id", "public_id", Bind.label, true, false)
 	op.member("idp_file", "idp_file", Bind.body, true, false)
 	var e_0 = error_def("BadRequest", BAD_REQUEST_ERROR, false, false)

@@ -166,6 +166,7 @@ func posthog_saved_op_create_saved = (out Operation) {
 
 func posthog_saved_op_create_saved_capture = (out Operation) {
 	var op = Operation("CreateSavedCapture", "POST", "/api/projects/{project_id}/saved/capture/")
+	op.content_type = "multipart"
 	op.member("project_id", "project_id", Bind.label, true, false)
 	op.member("image", "image", Bind.body, false, false)
 	op.member("width", "width", Bind.body, false, false)

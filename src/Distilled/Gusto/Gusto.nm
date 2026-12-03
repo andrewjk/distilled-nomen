@@ -2335,6 +2335,7 @@ func gusto_op_create_bulk_report2 = (out Operation) {
 
 func gusto_op_create_companies_attachment = (out Operation) {
 	var op = Operation("CreateCompaniesAttachment", "POST", "/v1/companies/{company_id}/attachments")
+	op.content_type = "multipart"
 	op.member("company_id", "company_id", Bind.label, true, false)
 	op.member("category", "category", Bind.body, true, false)
 	op.member("document", "document", Bind.body, true, false)
