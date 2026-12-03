@@ -3,6 +3,7 @@
 import System
 import System::Test
 import Distilled
+import Distilled::Iceberg
 import Distilled::Intercom
 import Distilled::Kubernetes::Admissionregistration
 import Distilled::LaunchDarkly
@@ -34,6 +35,22 @@ func outcome = (Value ! CallError r, out string) {
 			case .failed(info) -> info.tag + " \{info.status}: " + info.message
 		}
 	}
+}
+
+pub func test_smoke_iceberg = (ref Tester t) {
+	var c = Iceberg()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("token", "test_token")
+	c.set("uri", "https://smoke.test")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_config(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/config", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
 
 pub func test_smoke_intercom = (ref Tester t) {
