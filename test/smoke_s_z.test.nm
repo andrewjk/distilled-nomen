@@ -10,6 +10,7 @@ import Distilled::Squarespace
 import Distilled::Stackit::Alb
 import Distilled::StarburstGalaxy::Catalog
 import Distilled::Stripe
+import Distilled::Supabase
 import Distilled::Surrealdb
 import Distilled::Temporal
 import Distilled::TriggerDev
@@ -153,6 +154,21 @@ pub func test_smoke_stripe = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.stripe.com/v1/files", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
+}
+
+pub func test_smoke_supabase = (ref Tester t) {
+	var c = Supabase()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("access_token", "test_access_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.v1_get_profile(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.supabase.com/v1/profile", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_access_token\n"), "auth")
 }
 
 pub func test_smoke_surrealdb = (ref Tester t) {
