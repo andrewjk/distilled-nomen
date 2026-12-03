@@ -1,0 +1,29 @@
+{
+	"auth": {
+		"env": "STEEL_API_KEY",
+		"from": "api_key",
+		"header": "steel-api-key",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "https://api.steel.dev",
+		"env": "STEEL_BASE_URL",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"error_envelope": {
+		"code": [
+			"/error/code",
+			"/code"
+		],
+		"message": [
+			"/error/message",
+			"/message",
+			"/error"
+		]
+	},
+	"name": "steel",
+	"parse_tag": "SteelParseError",
+	"title": "Steel",
+	"unknown_tag": "UnknownSteelError"
+}

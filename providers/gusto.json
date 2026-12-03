@@ -1,0 +1,44 @@
+{
+	"auth": {
+		"env": [
+			"GUSTO_ACCESS_TOKEN",
+			"GUSTO_API_TOKEN",
+			"GUSTO_API_KEY"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.gusto.com",
+		"env": "GUSTO_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/errors/0/category",
+			"/errors/0/error_key",
+			"/code"
+		],
+		"message": [
+			"/errors/0/message",
+			"/message"
+		]
+	},
+	"headers": {
+		"X-Gusto-API-Version": "{api_version}"
+	},
+	"name": "gusto",
+	"naming": {
+		"members": "wire"
+	},
+	"options": {
+		"api_version": {
+			"default": "2026-06-15",
+			"doc": "Gusto API version",
+			"env": "GUSTO_API_VERSION"
+		}
+	},
+	"parse_tag": "GustoParseError",
+	"title": "Gusto",
+	"unknown_tag": "UnknownGustoError"
+}

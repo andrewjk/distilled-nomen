@@ -1,0 +1,36 @@
+{
+	"graphql": {
+		"accept": "application/graphql-response+json, application/json",
+		"auth": [
+			{
+				"env": [
+					"RAILWAY_API_TOKEN",
+					"RAILWAY_TOKEN"
+				],
+				"header": "Authorization",
+				"option": "api_token",
+				"prefix": "Bearer ",
+				"skip_empty": true,
+				"trim": true
+			},
+			{
+				"env": "RAILWAY_PROJECT_TOKEN",
+				"header": "Project-Access-Token",
+				"option": "project_token",
+				"skip_empty": true,
+				"trim": true
+			}
+		],
+		"missing": "RAILWAY_API_TOKEN (or RAILWAY_TOKEN / RAILWAY_PROJECT_TOKEN) environment variable is required",
+		"sdk": "Railway",
+		"source": "packages/railway/src/credentials.ts, graphql-transport.ts",
+		"url": {
+			"default": "https://backboard.railway.com",
+			"env": "RAILWAY_API_URL",
+			"option": "base_url",
+			"path": "/graphql/v2"
+		}
+	},
+	"name": "railway",
+	"title": "Railway"
+}

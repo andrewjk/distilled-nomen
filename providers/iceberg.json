@@ -1,0 +1,37 @@
+{
+	"auth": {
+		"env": "ICEBERG_TOKEN",
+		"from": "token",
+		"kind": "bearer",
+		"optional": true
+	},
+	"base_url": {
+		"env": "ICEBERG_CATALOG_URI",
+		"option": "uri"
+	},
+	"error_classes": {
+		"AuthenticationTimeout": {
+			"categories": [
+				"AuthError"
+			]
+		}
+	},
+	"error_envelope": {
+		"code": "/error/code",
+		"message": "/error/message"
+	},
+	"glue": "glue/iceberg.lua",
+	"name": "iceberg",
+	"options": {
+		"prefix": {
+			"doc": "the catalog prefix (from /v1/config)",
+			"env": "ICEBERG_PREFIX"
+		}
+	},
+	"parse_tag": "IcebergParseError",
+	"status_map": {
+		"419": "AuthenticationTimeout"
+	},
+	"title": "Iceberg",
+	"unknown_tag": "UnknownIcebergError"
+}

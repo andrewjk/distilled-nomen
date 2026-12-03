@@ -1,0 +1,13 @@
+{
+	"auth": {
+		"kind": "none"
+	},
+	"base_url": {
+		"option": "base_url"
+	},
+	"glue": "glue/celld.lua",
+	"name": "celld",
+	"parse_tag": "CelldParseError",
+	"title": "Celld",
+	"unknown_tag": "UnknownCelldError"
+}

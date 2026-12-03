@@ -1,0 +1,45 @@
+{
+	"base_url": {
+		"default": "https://discord.com/api/v10",
+		"env": "DISCORD_API_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/code",
+		"message": [
+			"/message",
+			"/error_description",
+			"/error"
+		]
+	},
+	"headers": {
+		"Authorization": "{token_type} {token}"
+	},
+	"name": "discord",
+	"options": {
+		"token": {
+			"env": [
+				"DISCORD_BOT_TOKEN",
+				"DISCORD_TOKEN"
+			],
+			"required": true,
+			"secret": true
+		},
+		"token_type": {
+			"choices": [
+				"Bot",
+				"Bearer"
+			],
+			"default": "Bot",
+			"env": "DISCORD_TOKEN_TYPE",
+			"ignore_case": true,
+			"invalid": "default"
+		}
+	},
+	"parse_tag": "DiscordParseError",
+	"title": "Discord",
+	"unknown_fields": {
+		"errors": "/errors"
+	},
+	"unknown_tag": "UnknownDiscordError"
+}

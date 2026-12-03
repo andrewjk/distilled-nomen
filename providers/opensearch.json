@@ -1,0 +1,40 @@
+{
+	"base_url": {
+		"default": "http://localhost:9200",
+		"env": "OPENSEARCH_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/error/type",
+		"message": [
+			"/error/reason",
+			"/error",
+			"/message"
+		]
+	},
+	"headers": {
+		"Authorization": [
+			"Bearer {token}",
+			{
+				"basic": "{username}:{password}"
+			}
+		]
+	},
+	"name": "opensearch",
+	"options": {
+		"password": {
+			"env": "OPENSEARCH_PASSWORD",
+			"secret": true
+		},
+		"token": {
+			"env": "OPENSEARCH_TOKEN",
+			"secret": true
+		},
+		"username": {
+			"env": "OPENSEARCH_USERNAME"
+		}
+	},
+	"parse_tag": "OpenSearchParseError",
+	"title": "OpenSearch",
+	"unknown_tag": "UnknownOpenSearchError"
+}

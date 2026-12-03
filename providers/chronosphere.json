@@ -1,0 +1,29 @@
+{
+	"auth": {
+		"env": "CHRONOSPHERE_API_TOKEN",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"env": [
+			"CHRONOSPHERE_API_BASE_URL",
+			"CHRONOSPHERE_DOMAIN"
+		],
+		"option": "base_url"
+	},
+	"glue": "glue/chronosphere.lua",
+	"headers": {
+		"API-Token": "{api_key}",
+		"Chronosphere-Actor": "{actor}"
+	},
+	"name": "chronosphere",
+	"options": {
+		"actor": {
+			"doc": "Chronosphere-Actor header",
+			"env": "CHRONOSPHERE_ACTOR"
+		}
+	},
+	"parse_tag": "ChronosphereParseError",
+	"title": "Chronosphere",
+	"unknown_tag": "UnknownChronosphereError"
+}

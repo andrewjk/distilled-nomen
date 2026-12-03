@@ -1,0 +1,18 @@
+{
+	"auth": {
+		"env": "ELASTICSEARCH_API_KEY",
+		"from": "api_key",
+		"header": "Authorization",
+		"kind": "header",
+		"prefix": "ApiKey "
+	},
+	"base_url": {
+		"default": "http://localhost:9200",
+		"env": "ELASTICSEARCH_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "elasticsearch",
+	"parse_tag": "ElasticsearchParseError",
+	"title": "Elasticsearch",
+	"unknown_tag": "UnknownElasticsearchError"
+}

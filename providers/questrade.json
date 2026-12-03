@@ -1,0 +1,33 @@
+{
+	"base_url": {
+		"default": "{api_server}",
+		"option": "base_url"
+	},
+	"glue": "glue/questrade.lua",
+	"headers": {
+		"Authorization": "Bearer {access_token}"
+	},
+	"name": "questrade",
+	"options": {
+		"access_token": {
+			"env": "QUESTRADE_ACCESS_TOKEN",
+			"secret": true
+		},
+		"api_server": {
+			"doc": "the API server access_token was issued for (a redeemed refresh token names its own)",
+			"env": "QUESTRADE_API_SERVER"
+		},
+		"login_url": {
+			"default": "https://login.questrade.com",
+			"env": "QUESTRADE_LOGIN_URL"
+		},
+		"refresh_token": {
+			"doc": "redeemed for an access token (it rotates: each one redeems once)",
+			"env": "QUESTRADE_REFRESH_TOKEN",
+			"secret": true
+		}
+	},
+	"parse_tag": "QuestradeParseError",
+	"title": "Questrade",
+	"unknown_tag": "UnknownQuestradeError"
+}

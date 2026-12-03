@@ -1,0 +1,19 @@
+{
+	"auth": {
+		"env": [
+			"TRIGGER_DEV_API_KEY",
+			"TRIGGER_SECRET_KEY"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.trigger.dev",
+		"env": "TRIGGER_DEV_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "trigger_dev",
+	"parse_tag": "TriggerDevParseError",
+	"title": "TriggerDev",
+	"unknown_tag": "UnknownTriggerDevError"
+}

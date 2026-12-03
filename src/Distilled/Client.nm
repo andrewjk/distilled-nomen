@@ -1,13 +1,16 @@
 import System
+import System::Text
 
 /**
  * How a provider authenticates. `bearer` sends `Authorization: Bearer <option>`, `header`
- * sends `<header>: <option>`, `none` sends nothing.
+ * sends `<header>: <option>`, `basic` sends HTTP basic credentials, `none` sends nothing.
  **/
 pub enum AuthKind {
 	case none
 	case bearer
 	case header
+	/** `Authorization: Basic base64(<user option>:<password option>)`. **/
+	case basic
 }
 
 /**
@@ -36,12 +39,15 @@ pub mv struct ProviderConfig {
 	pub mv auth_option = ""
 	/** The header name for `AuthKind.header`. **/
 	pub mv auth_header = ""
+	/** The options holding the user name and password for `AuthKind.basic`. **/
+	pub mv auth_user_option = ""
+	pub mv auth_password_option = ""
 	pub mv unknown_tag = "UnknownError"
 	pub mv parse_tag = "ParseError"
 	/** JSON pointers to the error code and message in an error body, tried in order. **/
 	pub mv code_pointers = List<string>()
 	pub mv message_pointers = List<string>()
-	/** Headers sent on every request. **/
+	/** Headers sent on every request; `{option}` in a value is replaced by that option. **/
 	pub mv headers = Headers()
 
 	pub func option = (
@@ -124,8 +130,19 @@ pub mv struct Client {
 		while i < self.config.options.length; i += 1 {
 			ref d = self.config.options.at(i)
 			if d.name == name {
-				if d.env.length > 0 {
-					const var_name = d.env.copy()
+				// `env` may list several variables, comma-separated: the first one set wins.
+				const env_list = d.env.copy()
+				var start = 0
+				while start < env_list.length {
+					var end = env_list.index_of_from(",", start)
+					if end < 0 {
+						end = env_list.length
+					}
+					const var_name = env_list.substring(start, end).trim()
+					start = end + 1
+					if var_name.length == 0 {
+						continue
+					}
 					var from_env = self.env.get(var_name)
 					if from_env == null && self.read_process_env {
 						from_env = self.process_env.get(var_name)
@@ -336,7 +353,10 @@ pub mv struct Client {
 		req.headers.put("User-Agent", self.user_agent)
 		var h = 0
 		while h < self.config.headers.length(); h += 1 {
-			req.headers.put(self.config.headers.name_at(h), self.config.headers.value_at(h))
+			const value = self.expand_template(self.config.headers.value_at(h))
+			if value.length > 0 {
+				req.headers.put(self.config.headers.name_at(h), value)
+			}
 		}
 		match self.config.auth {
 			case .none {}
@@ -352,8 +372,38 @@ pub mv struct Client {
 					req.headers.put(self.config.auth_header, token)
 				}
 			}
+			case .basic {
+				const user = self.get(self.config.auth_user_option) ?? "".copy()
+				const password = self.get(self.config.auth_password_option) ?? "".copy()
+				if user.length > 0 || password.length > 0 {
+					req.headers.put("Authorization", "Basic " + Base64.encode(user + ":" + password))
+				}
+			}
 		}
 		return req
+	}
+
+	// Replace each `{option}` in `template` with the option's value; "" when any is unset.
+	func expand_template = (ref self, view string template, out string) {
+		var text = template.to_string()
+		var guard = 0
+		while guard < 16; guard += 1 {
+			const open = text.index_of("{")
+			if open < 0 {
+				return text
+			}
+			const close = text.index_of_from("}", open)
+			if close < 0 {
+				return text
+			}
+			const name = text.substring(open + 1, close)
+			const value = self.get(name) ?? "".copy()
+			if value.length == 0 {
+				return "".copy()
+			}
+			text = text.substring(0, open) + value + text.substring(close + 1, text.length)
+		}
+		return text
 	}
 
 	/**

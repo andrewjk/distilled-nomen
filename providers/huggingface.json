@@ -1,0 +1,23 @@
+{
+	"auth": {
+		"env": "HF_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://huggingface.co",
+		"env": "HF_API_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/error/code",
+		"message": [
+			"/error",
+			"/error/message"
+		]
+	},
+	"name": "huggingface",
+	"parse_tag": "HuggingFaceParseError",
+	"title": "HuggingFace",
+	"unknown_tag": "UnknownHuggingFaceError"
+}

@@ -1,0 +1,21 @@
+{
+	"auth": {
+		"kind": "none"
+	},
+	"base_url": {
+		"default": "https://api.cloudflare.com/client/v4",
+		"env": "CLOUDFLARE_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "cloudflare",
+	"naming": {
+		"members": "wire"
+	},
+	"pagination": {
+		"items_fallback": "result"
+	},
+	"parse_tag": "CloudflareParseError",
+	"protocol": "distilled.protocol.cloudflare",
+	"title": "Cloudflare",
+	"unknown_tag": "UnknownCloudflareError"
+}

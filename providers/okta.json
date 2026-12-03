@@ -1,0 +1,40 @@
+{
+	"base_url": {
+		"env": "OKTA_ORG_URL",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"error_envelope": {
+		"code": [
+			"/errorCode",
+			"/code"
+		],
+		"message": [
+			"/errorSummary",
+			"/message"
+		]
+	},
+	"headers": {
+		"Authorization": "{auth_scheme} {api_token}"
+	},
+	"name": "okta",
+	"options": {
+		"api_token": {
+			"env": "OKTA_API_TOKEN",
+			"required": true,
+			"secret": true
+		},
+		"auth_scheme": {
+			"choices": [
+				"SSWS",
+				"Bearer"
+			],
+			"default": "SSWS",
+			"env": "OKTA_AUTH_SCHEME",
+			"invalid": "default"
+		}
+	},
+	"parse_tag": "OktaParseError",
+	"title": "Okta",
+	"unknown_tag": "UnknownOktaError"
+}

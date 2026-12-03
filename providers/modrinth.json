@@ -1,0 +1,32 @@
+{
+	"auth": {
+		"env": "MODRINTH_API_KEY",
+		"from": "api_key",
+		"header": "Authorization",
+		"kind": "header",
+		"optional": true
+	},
+	"base_url": {
+		"default": "https://api.modrinth.com/v2",
+		"env": "MODRINTH_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/error",
+			"/code"
+		],
+		"message": [
+			"/description",
+			"/message"
+		]
+	},
+	"name": "modrinth",
+	"parse_tag": "ModrinthParseError",
+	"title": "Modrinth",
+	"unknown_tag": "UnknownModrinthError",
+	"user_agent": {
+		"default": "distilled.cloud-modrinth",
+		"env": "MODRINTH_USER_AGENT"
+	}
+}

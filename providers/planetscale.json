@@ -1,0 +1,38 @@
+{
+	"base_url": {
+		"default": "https://api.planetscale.com/v1",
+		"option": "base_url"
+	},
+	"headers": {
+		"Authorization": [
+			"Bearer {access_token}",
+			"{token_id}:{token}"
+		]
+	},
+	"name": "planetscale",
+	"options": {
+		"access_token": {
+			"doc": "OAuth access token (instead of a service token)",
+			"secret": true
+		},
+		"organization": {
+			"env": "PLANETSCALE_ORGANIZATION",
+			"required": true
+		},
+		"token": {
+			"env": "PLANETSCALE_API_TOKEN",
+			"secret": true
+		},
+		"token_id": {
+			"env": "PLANETSCALE_API_TOKEN_ID",
+			"secret": true
+		}
+	},
+	"parse_tag": "PlanetScaleParseError",
+	"require_one_of": [
+		"access_token",
+		"token"
+	],
+	"title": "PlanetScale",
+	"unknown_tag": "UnknownPlanetScaleError"
+}

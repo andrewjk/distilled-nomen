@@ -1,0 +1,35 @@
+{
+	"auth": {
+		"env": "COINFLOW_API_KEY",
+		"from": "api_key",
+		"header": "Authorization",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "{environment}",
+		"env": "COINFLOW_API_BASE_URL",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"error_envelope": {
+		"message": [
+			"/msg",
+			"/message",
+			"/error"
+		]
+	},
+	"name": "coinflow",
+	"options": {
+		"environment": {
+			"choices": {
+				"production": "https://api.coinflow.cash/api",
+				"sandbox": "https://api-sandbox.coinflow.cash/api"
+			},
+			"default": "sandbox",
+			"env": "COINFLOW_ENV"
+		}
+	},
+	"parse_tag": "CoinflowParseError",
+	"title": "Coinflow",
+	"unknown_tag": "UnknownCoinflowError"
+}

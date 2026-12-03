@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "VANTA_ACCESS_TOKEN",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.vanta.com",
+		"env": "VANTA_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "vanta",
+	"parse_tag": "VantaParseError",
+	"title": "Vanta",
+	"unknown_tag": "UnknownVantaError"
+}

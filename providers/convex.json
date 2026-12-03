@@ -1,0 +1,52 @@
+{
+	"auth": {
+		"env": "CONVEX_ACCESS_TOKEN",
+		"from": "access_token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.convex.dev/v1",
+		"env": "CONVEX_API_BASE_URL",
+		"option": "base_url"
+	},
+	"models": {
+		"override": {
+			"deployment": {
+				"auth": {
+					"env": "CONVEX_ACCESS_TOKEN",
+					"from": "access_token",
+					"header": "authorization",
+					"kind": "header",
+					"prefix": "Convex "
+				},
+				"base_url": {
+					"default": "{deployment_url}/api/v1",
+					"env": false
+				},
+				"options": {
+					"deployment_url": {
+						"doc": "the deployment, e.g. https://x.convex.cloud",
+						"trim_slash": true
+					}
+				}
+			},
+			"functions": {
+				"auth": false,
+				"base_url": {
+					"default": "{deployment_url}/api",
+					"env": false
+				},
+				"options": {
+					"deployment_url": {
+						"doc": "the deployment, e.g. https://x.convex.cloud",
+						"trim_slash": true
+					}
+				}
+			}
+		}
+	},
+	"name": "convex",
+	"parse_tag": "ConvexParseError",
+	"title": "Convex",
+	"unknown_tag": "UnknownConvexError"
+}

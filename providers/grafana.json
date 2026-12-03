@@ -1,0 +1,26 @@
+{
+	"auth": {
+		"env": "GRAFANA_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "http://localhost:3000",
+		"ensure_suffix": "/api",
+		"env": "GRAFANA_URL",
+		"option": "base_url"
+	},
+	"headers": {
+		"X-Grafana-Org-Id": "{org_id}"
+	},
+	"name": "grafana",
+	"options": {
+		"org_id": {
+			"doc": "organization (X-Grafana-Org-Id)",
+			"env": "GRAFANA_ORG_ID"
+		}
+	},
+	"parse_tag": "GrafanaParseError",
+	"title": "Grafana",
+	"unknown_tag": "UnknownGrafanaError"
+}

@@ -1,0 +1,54 @@
+{
+	"auth": {
+		"env": "CLERK_SECRET_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.clerk.com/v1",
+		"env": "CLERK_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/errors/0/code",
+			"/code"
+		],
+		"message": [
+			"/errors/0/message",
+			"/errors/0/long_message",
+			"/message"
+		]
+	},
+	"headers": {
+		"Clerk-API-Version": "{api_version}"
+	},
+	"models": {
+		"override": {
+			"platform": {
+				"auth": {
+					"env": "CLERK_PLATFORM_API_KEY",
+					"from": "api_key",
+					"kind": "bearer"
+				},
+				"base_url": {
+					"default": "https://api.clerk.com",
+					"ensure_suffix": "/v1",
+					"env": "CLERK_PLATFORM_API_URL"
+				},
+				"headers": false,
+				"options": false
+			}
+		}
+	},
+	"name": "clerk",
+	"options": {
+		"api_version": {
+			"default": "2026-05-12",
+			"env": "CLERK_API_VERSION"
+		}
+	},
+	"parse_tag": "ClerkParseError",
+	"title": "Clerk",
+	"unknown_tag": "UnknownClerkError"
+}

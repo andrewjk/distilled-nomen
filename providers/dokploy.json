@@ -1,0 +1,23 @@
+{
+	"auth": {
+		"env": "DOKPLOY_API_KEY",
+		"from": "api_key",
+		"header": "x-api-key",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "{url}/api",
+		"option": "base_url"
+	},
+	"name": "dokploy",
+	"options": {
+		"url": {
+			"doc": "Dokploy server URL",
+			"env": "DOKPLOY_URL",
+			"trim_slash": true
+		}
+	},
+	"parse_tag": "DokployParseError",
+	"title": "Dokploy",
+	"unknown_tag": "UnknownDokployError"
+}

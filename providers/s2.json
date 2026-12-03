@@ -1,0 +1,50 @@
+{
+	"auth": {
+		"env": "S2_ACCESS_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://a.s2.dev/v1",
+		"env": "S2_ACCOUNT_ENDPOINT",
+		"option": "account_endpoint"
+	},
+	"error_classes": {
+		"PreconditionFailed": {
+			"categories": [
+				"ConflictError"
+			]
+		},
+		"RangeNotSatisfiable": {
+			"categories": [
+				"BadRequestError"
+			]
+		},
+		"RequestTimeout": {
+			"categories": [
+				"RetryableError"
+			],
+			"retryable": true
+		}
+	},
+	"glue": "glue/s2.lua",
+	"name": "s2",
+	"options": {
+		"basin": {
+			"doc": "the basin of the stream operations",
+			"env": "S2_BASIN"
+		},
+		"basin_endpoint": {
+			"default": "https://{basin}.b.s2.dev/v1",
+			"env": "S2_BASIN_ENDPOINT"
+		}
+	},
+	"parse_tag": "S2ParseError",
+	"status_map": {
+		"408": "RequestTimeout",
+		"412": "PreconditionFailed",
+		"416": "RangeNotSatisfiable"
+	},
+	"title": "S2",
+	"unknown_tag": "UnknownS2Error"
+}

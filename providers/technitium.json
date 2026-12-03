@@ -1,0 +1,23 @@
+{
+	"auth": {
+		"env": "TECHNITIUM_API_TOKEN",
+		"from": "api_token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"env": "TECHNITIUM_API_URL",
+		"option": "base_url",
+		"origin": {
+			"example": "https://dns.example.com:53443",
+			"label": "Technitium API URL"
+		}
+	},
+	"error_envelope": {
+		"message": "/errorMessage"
+	},
+	"glue": "glue/technitium.lua",
+	"name": "technitium",
+	"parse_tag": "TechnitiumParseError",
+	"title": "Technitium",
+	"unknown_tag": "UnknownTechnitiumError"
+}

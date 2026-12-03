@@ -1,0 +1,24 @@
+{
+	"auth": {
+		"env": "WORKOS_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.workos.com",
+		"env": "WORKOS_API_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/code",
+		"message": [
+			"/message",
+			"/error_description",
+			"/error"
+		]
+	},
+	"name": "workos",
+	"parse_tag": "WorkosParseError",
+	"title": "Workos",
+	"unknown_tag": "UnknownWorkosError"
+}

@@ -1,0 +1,24 @@
+{
+	"auth": {
+		"env": "RESEND_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.resend.com",
+		"env": "RESEND_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/name",
+			"/code"
+		],
+		"message": "/message"
+	},
+	"name": "resend",
+	"parse_tag": "ResendParseError",
+	"title": "Resend",
+	"unknown_tag": "UnknownResendError",
+	"user_agent": "distilled.cloud-resend"
+}

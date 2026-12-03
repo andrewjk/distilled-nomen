@@ -1,6 +1,69 @@
 import System
+import System::Stream
+import Distilled
+import Gen
 
-// The generator's entry point lands here in the next step.
+func usage = () {
+	Console.write_line("usage: nomen run -- <model.json> <provider.json> <TypeName> <out dir>")
+	Console.write_line("  writes <out dir>/<TypeName>.nm and <out dir>/README.md")
+}
+
+func read_json = (view string path, out Value) {
+	var text = "".copy()
+	match File.read_all(path.to_string()) {
+		case .ok(t) -> text = t.copy()
+		case .fail(e) -> text = "".copy()
+	}
+	if text.length == 0 {
+		Console.write_line("cannot read \{path}")
+		return Value()
+	}
+	const r = json_parse(text)
+	if !r.ok {
+		Console.write_line("\{path}: \{r.err.message} at byte \{r.err.position}")
+		return Value()
+	}
+	return r.value.deep_copy()
+}
+
+func write_file = (view string path, view string text, out bool) {
+	var ok = false
+	match File.write_all(path.to_string(), text.to_string()) {
+		case .ok(b) -> ok = true
+		case .fail(e) -> ok = false
+	}
+	if !ok {
+		Console.write_line("cannot write \{path}")
+	}
+	return ok
+}
+
+/**
+ * The generator CLI: `nomen run -- <model.json> <provider.json> <TypeName> <out dir>`.
+ **/
 pub func main = (Init init) {
-	Console.write_line("usage: nomen run -- generate <model.json> <provider.json> <out dir>")
+	if init.argc < 5 {
+		usage()
+		return
+	}
+	const model_path = init.args.at_or(1, "")
+	const provider_path = init.args.at_or(2, "")
+	const type_name = init.args.at_or(3, "")
+	const out_dir = init.args.at_or(4, "")
+	const model = read_json(model_path)
+	const provider = read_json(provider_path)
+	if model.is_null() || provider.is_null() {
+		return
+	}
+	const res = generate(model, provider, type_name)
+	if !res.ok {
+		Console.write_line("FAIL \{type_name}: \{res.message}")
+		return
+	}
+	var _ = Directory.create(out_dir.to_string())
+	if write_file(out_dir.to_string() + "/" + type_name.to_string() + ".nm", res.code) {
+		if write_file(out_dir.to_string() + "/README.md", res.readme) {
+			Console.write_line("ok   \{type_name}: \{res.operations} operations, \{res.skipped} skipped -> \{out_dir}")
+		}
+	}
 }

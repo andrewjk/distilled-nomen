@@ -1,0 +1,38 @@
+{
+	"auth": {
+		"env": "STRIPE_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.stripe.com",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/error/code",
+		"message": "/error/message"
+	},
+	"glue": "glue/stripe.lua",
+	"headers": {
+		"Stripe-Context": "{context}",
+		"Stripe-Version": "{api_version}"
+	},
+	"name": "stripe",
+	"options": {
+		"api_version": {
+			"default": "2026-10-28.endive",
+			"doc": "Stripe-Version"
+		},
+		"context": {
+			"doc": "Stripe-Context (act for a connected account)"
+		}
+	},
+	"parse_tag": "StripeParseError",
+	"query_style": "brackets",
+	"title": "Stripe",
+	"unknown_fields": {
+		"param": "/error/param",
+		"type": "/error/type"
+	},
+	"unknown_tag": "UnknownStripeError"
+}

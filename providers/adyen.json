@@ -1,0 +1,21 @@
+{
+	"auth": {
+		"env": "ADYEN_API_KEY",
+		"from": "api_key",
+		"header": "X-API-Key",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "https://checkout-test.adyen.com/v72",
+		"env": "ADYEN_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/errorCode",
+		"message": "/message"
+	},
+	"name": "adyen",
+	"parse_tag": "AdyenParseError",
+	"title": "Adyen",
+	"unknown_tag": "UnknownAdyenError"
+}

@@ -1,0 +1,59 @@
+{
+	"base_url": {
+		"default": "https://cloud.mongodb.com",
+		"env": "MONGODB_ATLAS_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_classes": {
+		"PaymentRequired": {
+			"categories": [
+				"BadRequestError"
+			]
+		}
+	},
+	"error_envelope": {
+		"message": [
+			"/detail",
+			"/reason"
+		]
+	},
+	"headers": {
+		"Authorization": "Bearer {access_token}"
+	},
+	"name": "mongodb_atlas",
+	"oauth": {
+		"auth": "basic",
+		"client_id": "client_id",
+		"client_secret": "client_secret",
+		"default_ttl_s": 3600,
+		"into": "access_token",
+		"label": "OAuth2 token exchange",
+		"refresh_window_s": 60,
+		"required": true,
+		"token_url": "{base_url}/api/oauth/token"
+	},
+	"options": {
+		"access_token": {
+			"doc": "an access token (instead of client credentials)",
+			"secret": true
+		},
+		"client_id": {
+			"env": "MONGODB_ATLAS_CLIENT_ID"
+		},
+		"client_secret": {
+			"env": "MONGODB_ATLAS_CLIENT_SECRET",
+			"secret": true
+		}
+	},
+	"parse_tag": "MongodbAtlasParseError",
+	"status_map": {
+		"402": "PaymentRequired"
+	},
+	"title": "MongodbAtlas",
+	"unknown_fields": {
+		"detail": "/detail",
+		"errorCode": "/errorCode",
+		"reason": "/reason"
+	},
+	"unknown_tag": "UnknownMongodbAtlasError"
+}

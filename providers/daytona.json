@@ -1,0 +1,42 @@
+{
+	"auth": {
+		"env": "DAYTONA_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://app.daytona.io/api",
+		"env": "DAYTONA_API_URL",
+		"option": "base_url"
+	},
+	"glue": "glue/daytona.lua",
+	"headers": {
+		"X-Daytona-Organization-ID": "{organization_id}",
+		"X-Daytona-SDK-Version": "0.229.2",
+		"X-Daytona-Source": "distilled"
+	},
+	"name": "daytona",
+	"options": {
+		"analytics_base_url": {
+			"default": "https://analytics.app.daytona.io",
+			"env": "DAYTONA_ANALYTICS_URL"
+		},
+		"organization_id": {
+			"env": "DAYTONA_ORGANIZATION_ID"
+		},
+		"sandbox_id": {
+			"doc": "the sandbox of toolbox calls",
+			"env": "DAYTONA_SANDBOX_ID"
+		},
+		"toolbox_base_url": {
+			"default": "https://proxy.app.daytona.io/toolbox/{sandboxId}",
+			"env": "DAYTONA_TOOLBOX_URL"
+		}
+	},
+	"parse_tag": "DaytonaParseError",
+	"title": "Daytona",
+	"transform_response": [
+		"strip_nulls"
+	],
+	"unknown_tag": "UnknownDaytonaError"
+}

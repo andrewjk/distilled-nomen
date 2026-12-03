@@ -1,0 +1,17 @@
+{
+	"auth": {
+		"env": "METABASE_API_KEY",
+		"from": "api_key",
+		"header": "X-API-Key",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "http://localhost:3000",
+		"env": "METABASE_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "metabase",
+	"parse_tag": "MetabaseParseError",
+	"title": "Metabase",
+	"unknown_tag": "UnknownMetabaseError"
+}

@@ -1,0 +1,35 @@
+{
+	"auth": {
+		"env": [
+			"DOPPLER_TOKEN",
+			"DOPPLER_API_KEY"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.doppler.com",
+		"env": "DOPPLER_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/code",
+			"/error"
+		],
+		"message": [
+			"/message",
+			"/messages/0"
+		]
+	},
+	"name": "doppler",
+	"parse_tag": "DopplerParseError",
+	"public_operations": [
+		"AuthOidc",
+		"GenerateCliAuth",
+		"AuthorizeCliAuth",
+		"RevokeCliAuth"
+	],
+	"title": "Doppler",
+	"unknown_tag": "UnknownDopplerError"
+}

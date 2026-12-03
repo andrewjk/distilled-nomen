@@ -1,0 +1,25 @@
+{
+	"auth": {
+		"env": [
+			"PRISMA_API_TOKEN",
+			"PRISMA_POSTGRES_API_TOKEN"
+		],
+		"from": "api_token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.prisma.io",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/error/code",
+		"message": "/error/message"
+	},
+	"name": "prisma",
+	"parse_tag": "PrismaParseError",
+	"title": "Prisma",
+	"unknown_fields": {
+		"hint": "/error/hint"
+	},
+	"unknown_tag": "UnknownPrismaError"
+}

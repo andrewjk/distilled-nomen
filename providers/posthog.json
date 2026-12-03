@@ -1,0 +1,27 @@
+{
+	"auth": {
+		"env": "POSTHOG_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://us.posthog.com",
+		"env": "POSTHOG_HOST",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/code",
+			"/type"
+		],
+		"message": [
+			"/detail",
+			"/message",
+			"/error"
+		]
+	},
+	"name": "posthog",
+	"parse_tag": "PosthogParseError",
+	"title": "Posthog",
+	"unknown_tag": "UnknownPosthogError"
+}

@@ -1,0 +1,27 @@
+{
+	"graphql": {
+		"accept": "application/json",
+		"auth": [
+			{
+				"env": "EXPO_TOKEN",
+				"header": "Authorization",
+				"option": "access_token",
+				"prefix": "Bearer "
+			}
+		],
+		"http_detail": [
+			"message"
+		],
+		"missing": "EXPO_TOKEN environment variable is required",
+		"sdk": "Eas",
+		"source": "packages/expo-eas/src/credentials.ts, graphql-transport.ts",
+		"url": {
+			"default": "https://api.expo.dev",
+			"env": "EXPO_API_URL",
+			"option": "base_url",
+			"path": "/graphql"
+		}
+	},
+	"name": "expo_eas",
+	"title": "Eas"
+}

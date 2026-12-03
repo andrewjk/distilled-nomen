@@ -1,0 +1,15 @@
+{
+	"auth": {
+		"env": "TURSO_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.turso.tech",
+		"option": "base_url"
+	},
+	"name": "turso",
+	"parse_tag": "TursoParseError",
+	"title": "Turso",
+	"unknown_tag": "UnknownTursoError"
+}

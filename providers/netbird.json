@@ -1,0 +1,22 @@
+{
+	"auth": {
+		"env": "NETBIRD_API_TOKEN",
+		"from": "api_token",
+		"header": "Authorization",
+		"kind": "header",
+		"prefix": "Token "
+	},
+	"base_url": {
+		"default": "https://api.netbird.io",
+		"env": "NETBIRD_API_URL",
+		"option": "base_url",
+		"origin": {
+			"example": "https://api.netbird.io",
+			"label": "NetBird API base URL"
+		}
+	},
+	"name": "netbird",
+	"parse_tag": "NetBirdParseError",
+	"title": "NetBird",
+	"unknown_tag": "UnknownNetBirdError"
+}

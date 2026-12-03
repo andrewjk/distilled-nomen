@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "SUPERSET_ACCESS_TOKEN",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "http://localhost:8088",
+		"env": "SUPERSET_URL",
+		"option": "base_url"
+	},
+	"name": "apache_superset",
+	"parse_tag": "ApacheSupersetParseError",
+	"title": "ApacheSuperset",
+	"unknown_tag": "UnknownApacheSupersetError"
+}

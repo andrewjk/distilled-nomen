@@ -1,0 +1,52 @@
+{
+	"base_url": {
+		"default": "{environment}",
+		"env": "PLAID_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/error_code",
+			"/code"
+		],
+		"message": [
+			"/error_message",
+			"/message"
+		]
+	},
+	"headers": {
+		"PLAID-CLIENT-ID": "{client_id}",
+		"PLAID-SECRET": "{secret}",
+		"Plaid-Version": "{plaid_version}"
+	},
+	"name": "plaid",
+	"options": {
+		"client_id": {
+			"env": "PLAID_CLIENT_ID",
+			"required": true,
+			"secret": true
+		},
+		"environment": {
+			"choices": {
+				"development": "https://development.plaid.com",
+				"production": "https://production.plaid.com",
+				"sandbox": "https://sandbox.plaid.com"
+			},
+			"default": "sandbox",
+			"env": "PLAID_ENV",
+			"invalid": "default"
+		},
+		"plaid_version": {
+			"default": "2020-09-14",
+			"env": "PLAID_VERSION"
+		},
+		"secret": {
+			"env": "PLAID_SECRET",
+			"required": true,
+			"secret": true
+		}
+	},
+	"parse_tag": "PlaidParseError",
+	"title": "Plaid",
+	"unknown_tag": "UnknownPlaidError"
+}

@@ -1,0 +1,45 @@
+{
+	"auth": {
+		"env": "WHOP_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.whop.com/api/v1",
+		"env": "WHOP_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_classes": {
+		"PaymentRequired": {
+			"categories": [
+				"BadRequestError"
+			]
+		}
+	},
+	"error_envelope": {
+		"code": [
+			"/error/code",
+			"/error/type"
+		],
+		"message": [
+			"/error",
+			"/error/message"
+		]
+	},
+	"headers": {
+		"Api-Version-Date": "{api_version_date}"
+	},
+	"name": "whop",
+	"options": {
+		"api_version_date": {
+			"default": "2026-09-25",
+			"env": "WHOP_API_VERSION_DATE"
+		}
+	},
+	"parse_tag": "WhopParseError",
+	"status_map": {
+		"402": "PaymentRequired"
+	},
+	"title": "Whop",
+	"unknown_tag": "UnknownWhopError"
+}

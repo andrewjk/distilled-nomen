@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "GROWTHBOOK_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.growthbook.io/api",
+		"env": "GROWTHBOOK_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "growthbook",
+	"parse_tag": "GrowthBookParseError",
+	"title": "GrowthBook",
+	"unknown_tag": "UnknownGrowthBookError"
+}

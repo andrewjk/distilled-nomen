@@ -1,0 +1,26 @@
+{
+	"auth": {
+		"kind": "basic",
+		"password": "password",
+		"username": "username"
+	},
+	"base_url": {
+		"default": "http://127.0.0.1:4096",
+		"env": "OPENCODE_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "opencode",
+	"options": {
+		"password": {
+			"env": "OPENCODE_SERVER_PASSWORD",
+			"secret": true
+		},
+		"username": {
+			"default": "opencode",
+			"env": "OPENCODE_SERVER_USERNAME"
+		}
+	},
+	"parse_tag": "OpencodeParseError",
+	"title": "Opencode",
+	"unknown_tag": "UnknownOpencodeError"
+}

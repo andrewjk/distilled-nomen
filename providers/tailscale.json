@@ -1,0 +1,49 @@
+{
+	"base_url": {
+		"default": "https://api.tailscale.com/api/v2",
+		"ensure_suffix": "/api/v2",
+		"env": "TAILSCALE_BASE_URL",
+		"option": "base_url"
+	},
+	"headers": {
+		"Authorization": "Bearer {api_key}"
+	},
+	"name": "tailscale",
+	"oauth": {
+		"auth": "form",
+		"client_id": "client_id",
+		"client_secret": "client_secret",
+		"exclusive": true,
+		"extra": {
+			"tailnet": "token_tailnet"
+		},
+		"into": "api_key",
+		"label": "OAuth token exchange",
+		"refresh_window_s": 60,
+		"required": true,
+		"scope": "scope",
+		"token_url": "{base_url}/oauth/token"
+	},
+	"options": {
+		"api_key": {
+			"env": "TAILSCALE_API_KEY",
+			"secret": true
+		},
+		"client_id": {
+			"env": "TAILSCALE_OAUTH_CLIENT_ID"
+		},
+		"client_secret": {
+			"env": "TAILSCALE_OAUTH_CLIENT_SECRET",
+			"secret": true
+		},
+		"scope": {
+			"doc": "OAuth scopes, space separated"
+		},
+		"token_tailnet": {
+			"doc": "the tailnet an OAuth token is for"
+		}
+	},
+	"parse_tag": "TailscaleParseError",
+	"title": "Tailscale",
+	"unknown_tag": "UnknownTailscaleError"
+}

@@ -1,0 +1,34 @@
+{
+	"auth": {
+		"env": "HYDRADB_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.hydradb.com",
+		"env": "HYDRADB_API_URL",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"error_envelope": {
+		"code": [
+			"/error/code",
+			"/detail/error_code"
+		],
+		"message": [
+			"/error/message",
+			"/detail/message",
+			"/message",
+			"/error"
+		],
+		"non_empty": true
+	},
+	"glue": "glue/hydradb.lua",
+	"headers": {
+		"API-Version": "2"
+	},
+	"name": "hydradb",
+	"parse_tag": "HydraDBParseError",
+	"title": "HydraDB",
+	"unknown_tag": "UnknownHydraDBError"
+}

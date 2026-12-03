@@ -1,0 +1,49 @@
+{
+	"base_url": {
+		"default": "https://{server_prefix}.api.mailchimp.com/3.0",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"glue": "glue/mailchimp.lua",
+	"headers": {
+		"Authorization": {
+			"basic": "anystring:{api_key}"
+		}
+	},
+	"models": {
+		"override": {
+			"transactional": {
+				"base_url": {
+					"default": "https://mandrillapp.com/api/1.0"
+				},
+				"glue": "glue/mailchimp_transactional.lua",
+				"headers": false,
+				"options": {
+					"api_key": {
+						"env": [
+							"MAILCHIMP_TRANSACTIONAL_API_KEY",
+							"MANDRILL_API_KEY"
+						],
+						"required": true,
+						"secret": true
+					}
+				}
+			}
+		}
+	},
+	"name": "mailchimp",
+	"options": {
+		"api_key": {
+			"env": "MAILCHIMP_API_KEY",
+			"required": true,
+			"secret": true
+		},
+		"server_prefix": {
+			"doc": "data centre, e.g. us21",
+			"env": "MAILCHIMP_SERVER_PREFIX"
+		}
+	},
+	"parse_tag": "MailchimpParseError",
+	"title": "Mailchimp",
+	"unknown_tag": "UnknownMailchimpError"
+}

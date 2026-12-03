@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "HOSTINGER_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://developers.hostinger.com",
+		"env": "HOSTINGER_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "hostinger",
+	"parse_tag": "HostingerParseError",
+	"title": "Hostinger",
+	"unknown_tag": "UnknownHostingerError"
+}

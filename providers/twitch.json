@@ -1,0 +1,27 @@
+{
+	"auth": {
+		"env": "TWITCH_ACCESS_TOKEN",
+		"from": "access_token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.twitch.tv/helix",
+		"env": "TWITCH_API_BASE_URL",
+		"option": "base_url"
+	},
+	"headers": {
+		"Client-Id": "{client_id}"
+	},
+	"name": "twitch",
+	"naming": {
+		"members": "wire"
+	},
+	"options": {
+		"client_id": {
+			"env": "TWITCH_CLIENT_ID"
+		}
+	},
+	"parse_tag": "TwitchParseError",
+	"title": "Twitch",
+	"unknown_tag": "UnknownTwitchError"
+}

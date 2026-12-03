@@ -1,0 +1,31 @@
+{
+	"auth": {
+		"env": "PORKBUN_API_KEY",
+		"from": "api_key",
+		"header": "X-API-Key",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "https://api.porkbun.com/api/json/v3",
+		"env": "PORKBUN_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/code",
+		"message": "/message"
+	},
+	"headers": {
+		"X-Secret-API-Key": "{secret_api_key}"
+	},
+	"name": "porkbun",
+	"options": {
+		"secret_api_key": {
+			"env": "PORKBUN_SECRET_API_KEY",
+			"required": true,
+			"secret": true
+		}
+	},
+	"parse_tag": "PorkbunParseError",
+	"title": "Porkbun",
+	"unknown_tag": "UnknownPorkbunError"
+}

@@ -1,0 +1,36 @@
+{
+	"auth": {
+		"env": "VERCEL_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.vercel.com",
+		"env": "VERCEL_API_URL",
+		"option": "base_url"
+	},
+	"error_classes": {
+		"Gone": {
+			"categories": [
+				"NotFoundError"
+			]
+		},
+		"PaymentRequired": {
+			"categories": [
+				"QuotaError"
+			]
+		}
+	},
+	"error_envelope": {
+		"code": "/error/code",
+		"message": "/error/message"
+	},
+	"name": "vercel",
+	"parse_tag": "VercelParseError",
+	"status_map": {
+		"402": "PaymentRequired",
+		"410": "Gone"
+	},
+	"title": "Vercel",
+	"unknown_tag": "UnknownVercelError"
+}

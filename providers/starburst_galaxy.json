@@ -1,0 +1,58 @@
+{
+	"base_url": {
+		"default": "{domain}",
+		"option": "base_url",
+		"origin": {
+			"bare_host": true,
+			"example": "yourco.galaxy.starburst.io",
+			"label": "Starburst Galaxy domain"
+		}
+	},
+	"error_classes": {
+		"PreconditionFailed": {
+			"categories": [
+				"ConflictError"
+			]
+		}
+	},
+	"glue": "glue/starburst_galaxy.lua",
+	"headers": {
+		"Authorization": "Bearer {access_token}"
+	},
+	"name": "starburst_galaxy",
+	"oauth": {
+		"auth": "basic",
+		"client_id": "client_id",
+		"client_secret": "client_secret",
+		"into": "access_token",
+		"label": "Starburst Galaxy token request",
+		"refresh_window_s": 60,
+		"required": true,
+		"reuse": "half",
+		"token_url": "{base_url}/oauth/v2/token"
+	},
+	"options": {
+		"access_token": {
+			"doc": "a Galaxy access token (instead of client credentials)",
+			"secret": true
+		},
+		"client_id": {
+			"env": "STARBURST_GALAXY_CLIENT_ID"
+		},
+		"client_secret": {
+			"env": "STARBURST_GALAXY_CLIENT_SECRET",
+			"secret": true
+		},
+		"domain": {
+			"doc": "yourco.galaxy.starburst.io",
+			"env": "STARBURST_GALAXY_DOMAIN",
+			"required": true
+		}
+	},
+	"parse_tag": "StarburstGalaxyParseError",
+	"status_map": {
+		"412": "PreconditionFailed"
+	},
+	"title": "StarburstGalaxy",
+	"unknown_tag": "UnknownStarburstGalaxyError"
+}

@@ -1,0 +1,42 @@
+{
+	"auth": {
+		"env": [
+			"GITHUB_TOKEN",
+			"GH_TOKEN"
+		],
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.github.com",
+		"env": "GITHUB_API_URL",
+		"option": "base_url"
+	},
+	"error_classes": {
+		"Gone": {
+			"categories": [
+				"NotFoundError"
+			]
+		}
+	},
+	"error_envelope": {
+		"code": "/errors/0/code",
+		"message": "/message"
+	},
+	"glue": "glue/github.lua",
+	"headers": {
+		"Accept": "application/vnd.github+json",
+		"X-GitHub-Api-Version": "2022-11-28"
+	},
+	"name": "github",
+	"parse_tag": "GithubParseError",
+	"status_map": {
+		"410": "Gone"
+	},
+	"title": "Github",
+	"unknown_tag": "UnknownGithubError",
+	"user_agent": {
+		"default": "distilled.cloud-github",
+		"env": "GITHUB_USER_AGENT"
+	}
+}

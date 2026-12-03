@@ -1,0 +1,34 @@
+{
+	"auth": {
+		"kind": "none"
+	},
+	"base_url": {
+		"default": "https://api.cdp.coinbase.com/platform",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"glue": "glue/coinbase.lua",
+	"name": "coinbase",
+	"options": {
+		"api_key_id": {
+			"doc": "the CDP API key id (a UUID, or organizations/.../apiKeys/...)",
+			"env": [
+				"CDP_API_KEY_ID",
+				"CDP_API_KEY_NAME"
+			]
+		},
+		"api_key_secret": {
+			"doc": "the CDP API key secret: an EC PEM private key (ES256) or the base64 Ed25519 key (EdDSA)",
+			"env": "CDP_API_KEY_SECRET",
+			"secret": true
+		},
+		"wallet_secret": {
+			"doc": "the CDP wallet secret (read, not used: no X-Wallet-Auth header is made, as in Distilled)",
+			"env": "CDP_WALLET_SECRET",
+			"secret": true
+		}
+	},
+	"parse_tag": "CoinbaseParseError",
+	"title": "Coinbase",
+	"unknown_tag": "UnknownCoinbaseError"
+}

@@ -1,0 +1,28 @@
+{
+	"auth": {
+		"env": "NOTION_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.notion.com",
+		"env": "NOTION_API_BASE_URL",
+		"option": "base_url"
+	},
+	"headers": {
+		"Notion-Version": "{notion_version}"
+	},
+	"name": "notion",
+	"options": {
+		"notion_version": {
+			"default": "2026-03-11",
+			"env": "NOTION_VERSION"
+		}
+	},
+	"parse_tag": "NotionParseError",
+	"status_map": {
+		"529": "ServiceUnavailable"
+	},
+	"title": "Notion",
+	"unknown_tag": "UnknownNotionError"
+}

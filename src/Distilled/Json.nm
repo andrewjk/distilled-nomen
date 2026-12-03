@@ -203,6 +203,26 @@ pub mv struct Value {
 		return b.kind
 	}
 
+	/** A copy of member `key`, or `null` when absent (never a nullable). **/
+	pub func field = (self, view string key, out Value) {
+		const at = self.index_of(key)
+		if at < 0 || at >= self.items.length {
+			return Value()
+		}
+		ref b = self.items.at_or_panic(at)
+		return b.deep_copy()
+	}
+
+	/** Member `key` as text (`as_string`), or "" when absent. **/
+	pub func text_of = (self, view string key, out string) {
+		const at = self.index_of(key)
+		if at < 0 || at >= self.items.length {
+			return "".copy()
+		}
+		ref b = self.items.at_or_panic(at)
+		return b.as_string()
+	}
+
 	// -- arrays ------------------------------------------------------------------
 
 	/** Append `v`. Turns a `null` into an array. **/

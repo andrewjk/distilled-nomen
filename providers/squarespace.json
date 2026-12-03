@@ -1,0 +1,28 @@
+{
+	"auth": {
+		"env": "SQUARESPACE_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.squarespace.com",
+		"env": "SQUARESPACE_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/subtype",
+			"/type",
+			"/code"
+		],
+		"message": "/message"
+	},
+	"name": "squarespace",
+	"parse_tag": "SquarespaceParseError",
+	"title": "Squarespace",
+	"unknown_tag": "UnknownSquarespaceError",
+	"user_agent": {
+		"default": "distilled.cloud-squarespace",
+		"env": "SQUARESPACE_USER_AGENT"
+	}
+}

@@ -1,0 +1,45 @@
+{
+	"auth": {
+		"env": "DD_API_KEY",
+		"from": "api_key",
+		"header": "DD-API-KEY",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "https://api.{site}",
+		"env": "DD_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/errors/0/code",
+			"/errors/0/status",
+			"/code"
+		],
+		"message": [
+			"/errors/0",
+			"/errors/0/detail",
+			"/errors/0/title",
+			"/message"
+		]
+	},
+	"headers": {
+		"DD-APPLICATION-KEY": "{application_key}"
+	},
+	"name": "datadog",
+	"options": {
+		"application_key": {
+			"doc": "DD-APPLICATION-KEY",
+			"env": "DD_APP_KEY",
+			"secret": true
+		},
+		"site": {
+			"default": "datadoghq.com",
+			"doc": "Datadog site",
+			"env": "DD_SITE"
+		}
+	},
+	"parse_tag": "DatadogParseError",
+	"title": "Datadog",
+	"unknown_tag": "UnknownDatadogError"
+}

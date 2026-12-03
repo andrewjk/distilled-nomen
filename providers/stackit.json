@@ -1,0 +1,29 @@
+{
+	"auth": {
+		"env": "STACKIT_SERVICE_ACCOUNT_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"env": "STACKIT_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/error",
+			"/code"
+		],
+		"message": "/message"
+	},
+	"glue": "glue/stackit.lua",
+	"name": "stackit",
+	"options": {
+		"region": {
+			"default": "eu01",
+			"env": "STACKIT_REGION"
+		}
+	},
+	"parse_tag": "StackitParseError",
+	"title": "Stackit",
+	"unknown_tag": "UnknownStackitError"
+}

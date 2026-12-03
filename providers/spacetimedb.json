@@ -1,0 +1,24 @@
+{
+	"auth": {
+		"env": [
+			"SPACETIMEDB_TOKEN",
+			"SPACETIME_TOKEN"
+		],
+		"from": "api_key",
+		"kind": "bearer",
+		"optional": true
+	},
+	"base_url": {
+		"default": "https://maincloud.spacetimedb.com",
+		"env": [
+			"SPACETIMEDB_API_BASE_URL",
+			"SPACETIMEDB_HOST",
+			"SPACETIME_HOST"
+		],
+		"option": "base_url"
+	},
+	"name": "spacetimedb",
+	"parse_tag": "SpacetimeDBParseError",
+	"title": "SpacetimeDB",
+	"unknown_tag": "UnknownSpacetimeDBError"
+}

@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "TEMPORAL_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "http://localhost:7243",
+		"env": "TEMPORAL_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "temporal",
+	"parse_tag": "TemporalParseError",
+	"title": "Temporal",
+	"unknown_tag": "UnknownTemporalError"
+}

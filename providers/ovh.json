@@ -1,0 +1,36 @@
+{
+	"auth": {
+		"env": "OVH_ACCESS_TOKEN",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "{endpoint}",
+		"env": "OVH_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/errorCode",
+			"/class",
+			"/code"
+		],
+		"message": "/message"
+	},
+	"name": "ovh",
+	"options": {
+		"endpoint": {
+			"choices": {
+				"ovh-ca": "https://ca.api.ovh.com/1.0",
+				"ovh-eu": "https://eu.api.ovh.com/1.0",
+				"ovh-us": "https://api.us.ovhcloud.com/1.0"
+			},
+			"default": "ovh-eu",
+			"env": "OVH_ENDPOINT",
+			"invalid": "default"
+		}
+	},
+	"parse_tag": "OvhParseError",
+	"title": "Ovh",
+	"unknown_tag": "UnknownOvhError"
+}

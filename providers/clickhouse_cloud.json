@@ -1,0 +1,35 @@
+{
+	"auth": {
+		"kind": "basic",
+		"password": "key_secret",
+		"username": "key_id"
+	},
+	"base_url": {
+		"default": "https://api.clickhouse.cloud",
+		"env": "CLICKHOUSE_CLOUD_API_URL",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"name": "clickhouse_cloud",
+	"options": {
+		"key_id": {
+			"doc": "API key id",
+			"env": "CLICKHOUSE_CLOUD_API_KEY_ID",
+			"required": true
+		},
+		"key_secret": {
+			"env": "CLICKHOUSE_CLOUD_API_KEY_SECRET",
+			"required": true,
+			"secret": true
+		}
+	},
+	"parse_tag": "ClickHouseCloudParseError",
+	"title": "ClickHouseCloud",
+	"transform_response": [
+		{
+			"skip_paginated": true,
+			"unwrap": "result"
+		}
+	],
+	"unknown_tag": "UnknownClickHouseCloudError"
+}

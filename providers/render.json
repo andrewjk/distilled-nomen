@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "RENDER_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.render.com/v1",
+		"env": "RENDER_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "render",
+	"parse_tag": "RenderParseError",
+	"title": "Render",
+	"unknown_tag": "UnknownRenderError"
+}

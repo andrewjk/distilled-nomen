@@ -1,0 +1,23 @@
+{
+	"auth": {
+		"env": "PAYPAL_ACCESS_TOKEN",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api-m.paypal.com",
+		"env": "PAYPAL_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/name",
+			"/code"
+		],
+		"message": "/message"
+	},
+	"name": "paypal",
+	"parse_tag": "PaypalParseError",
+	"title": "Paypal",
+	"unknown_tag": "UnknownPaypalError"
+}

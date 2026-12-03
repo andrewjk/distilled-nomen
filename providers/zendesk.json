@@ -1,0 +1,53 @@
+{
+	"base_url": {
+		"default": "{subdomain}",
+		"env": "ZENDESK_API_BASE_URL",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"error_envelope": {
+		"code": [
+			"/error",
+			"/code"
+		],
+		"message": [
+			"/description",
+			"/message",
+			"/error"
+		]
+	},
+	"glue": "glue/zendesk.lua",
+	"headers": {
+		"Authorization": [
+			"Bearer {access_token}",
+			{
+				"basic": "{email}/token:{api_token}"
+			}
+		]
+	},
+	"name": "zendesk",
+	"options": {
+		"access_token": {
+			"env": "ZENDESK_ACCESS_TOKEN",
+			"secret": true
+		},
+		"api_token": {
+			"env": "ZENDESK_API_TOKEN",
+			"secret": true
+		},
+		"email": {
+			"env": "ZENDESK_EMAIL"
+		},
+		"subdomain": {
+			"doc": "acme, or acme.zendesk.com",
+			"env": "ZENDESK_SUBDOMAIN"
+		}
+	},
+	"parse_tag": "ZendeskParseError",
+	"require_one_of": [
+		"access_token",
+		"api_token"
+	],
+	"title": "Zendesk",
+	"unknown_tag": "UnknownZendeskError"
+}

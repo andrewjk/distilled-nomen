@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "MEILISEARCH_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "http://localhost:7700",
+		"env": "MEILISEARCH_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "meilisearch",
+	"parse_tag": "MeilisearchParseError",
+	"title": "Meilisearch",
+	"unknown_tag": "UnknownMeilisearchError"
+}

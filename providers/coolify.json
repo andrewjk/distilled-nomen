@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "COOLIFY_TOKEN",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://app.coolify.io/api/v1",
+		"env": "COOLIFY_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "coolify",
+	"parse_tag": "CoolifyParseError",
+	"title": "Coolify",
+	"unknown_tag": "UnknownCoolifyError"
+}

@@ -1,0 +1,30 @@
+{
+	"auth": {
+		"env": "ARCHIL_API_KEY",
+		"from": "api_key",
+		"header": "Authorization",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "{region}",
+		"env": "ARCHIL_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "archil",
+	"options": {
+		"region": {
+			"choices": {
+				"aws-eu-west-1": "https://control.green.eu-west-1.aws.prod.archil.com",
+				"aws-us-east-1": "https://control.green.us-east-1.aws.prod.archil.com",
+				"aws-us-west-2": "https://control.green.us-west-2.aws.prod.archil.com",
+				"gcp-us-central1": "https://control.blue.us-central1.gcp.prod.archil.com"
+			},
+			"default": "aws-us-east-1",
+			"doc": "control-plane region",
+			"env": "ARCHIL_REGION"
+		}
+	},
+	"parse_tag": "ArchilParseError",
+	"title": "Archil",
+	"unknown_tag": "UnknownArchilError"
+}

@@ -1,0 +1,29 @@
+{
+	"auth": {
+		"env": [
+			"LAUNCHDARKLY_ACCESS_TOKEN",
+			"LAUNCHDARKLY_API_KEY"
+		],
+		"from": "api_key",
+		"header": "Authorization",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "https://app.launchdarkly.com",
+		"env": "LAUNCHDARKLY_API_BASE_URL",
+		"option": "base_url"
+	},
+	"headers": {
+		"LD-API-Version": "{api_version}"
+	},
+	"name": "launchdarkly",
+	"options": {
+		"api_version": {
+			"default": "20240415",
+			"env": "LAUNCHDARKLY_API_VERSION"
+		}
+	},
+	"parse_tag": "LaunchDarklyParseError",
+	"title": "LaunchDarkly",
+	"unknown_tag": "UnknownLaunchDarklyError"
+}

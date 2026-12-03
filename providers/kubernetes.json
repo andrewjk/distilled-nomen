@@ -1,0 +1,18 @@
+{
+	"auth": {
+		"env": "KUBERNETES_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"env": "KUBERNETES_API_URL",
+		"option": "base_url"
+	},
+	"name": "kubernetes",
+	"parse_tag": "KubernetesParseError",
+	"title": "Kubernetes",
+	"unknown_fields": {
+		"reason": "/reason"
+	},
+	"unknown_tag": "UnknownKubernetesError"
+}

@@ -1,0 +1,18 @@
+{
+	"name": "tencentcloud",
+	"naming": {
+		"members": "wire"
+	},
+	"parse_tag": "TencentCloudParseError",
+	"rpc": {
+		"fields": [
+			"service",
+			"version",
+			"action"
+		],
+		"protocol": "distilled.protocol.tencentcloud",
+		"trait": "com.tencentcloud#action"
+	},
+	"title": "TencentCloud",
+	"unknown_tag": "UnknownTencentCloudError"
+}

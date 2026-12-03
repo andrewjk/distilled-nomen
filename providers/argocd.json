@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "ARGOCD_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://localhost:8080",
+		"env": "ARGOCD_SERVER",
+		"option": "base_url"
+	},
+	"name": "argocd",
+	"parse_tag": "ArgocdParseError",
+	"title": "Argocd",
+	"unknown_tag": "UnknownArgocdError"
+}

@@ -1,0 +1,18 @@
+{
+	"auth": {
+		"env": "RIVET_TOKEN",
+		"from": "token",
+		"kind": "bearer",
+		"optional": true
+	},
+	"base_url": {
+		"default": "https://api.rivet.dev",
+		"env": "RIVET_ENDPOINT",
+		"option": "endpoint"
+	},
+	"glue": "glue/rivet.lua",
+	"name": "rivet",
+	"parse_tag": "RivetParseError",
+	"title": "Rivet",
+	"unknown_tag": "UnknownRivetError"
+}

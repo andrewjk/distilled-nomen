@@ -1,0 +1,23 @@
+{
+	"auth": {
+		"env": "HCLOUD_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.hetzner.cloud/v1",
+		"env": "HCLOUD_ENDPOINT",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/error/code",
+		"message": "/error/message"
+	},
+	"name": "hetzner",
+	"naming": {
+		"members": "wire"
+	},
+	"parse_tag": "HetznerParseError",
+	"title": "Hetzner",
+	"unknown_tag": "UnknownHetznerError"
+}

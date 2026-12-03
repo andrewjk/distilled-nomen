@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "TURBOPUFFER_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://gcp-us-central1.turbopuffer.com",
+		"env": "TURBOPUFFER_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "turbopuffer",
+	"parse_tag": "TurbopufferParseError",
+	"title": "Turbopuffer",
+	"unknown_tag": "UnknownTurbopufferError"
+}

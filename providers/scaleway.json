@@ -1,0 +1,44 @@
+{
+	"auth": {
+		"env": "SCW_SECRET_KEY",
+		"from": "secret_key",
+		"header": "X-Auth-Token",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "https://api.scaleway.com",
+		"env": "SCW_API_URL",
+		"option": "base_url",
+		"trim_slash": true
+	},
+	"glue": "glue/scaleway.lua",
+	"name": "scaleway",
+	"options": {
+		"organization_id": {
+			"doc": "for callers building requests",
+			"env": "SCW_DEFAULT_ORGANIZATION_ID"
+		},
+		"project_id": {
+			"doc": "for callers building requests",
+			"env": "SCW_DEFAULT_PROJECT_ID"
+		},
+		"region": {
+			"default": "fr-par",
+			"doc": "fills a missing {region}",
+			"env": "SCW_DEFAULT_REGION"
+		},
+		"zone": {
+			"default": "fr-par-1",
+			"doc": "fills a missing {zone}",
+			"env": "SCW_DEFAULT_ZONE"
+		}
+	},
+	"pagination": {
+		"modes": {
+			"page": "total_count"
+		}
+	},
+	"parse_tag": "ScalewayParseError",
+	"title": "Scaleway",
+	"unknown_tag": "UnknownScalewayError"
+}

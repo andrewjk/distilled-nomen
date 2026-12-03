@@ -1,0 +1,19 @@
+{
+	"auth": {
+		"env": "SUPABASE_ACCESS_TOKEN",
+		"from": "access_token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.supabase.com",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"message": "/message"
+	},
+	"glue": "glue/supabase.lua",
+	"name": "supabase",
+	"parse_tag": "SupabaseParseError",
+	"title": "Supabase",
+	"unknown_tag": "UnknownSupabaseError"
+}

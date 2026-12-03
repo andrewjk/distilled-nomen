@@ -1,0 +1,53 @@
+{
+	"auth": {
+		"env": [
+			"FLY_API_TOKEN",
+			"FLY_IO_API_KEY"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.machines.dev",
+		"env": "FLY_API_HOSTNAME",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"message": [
+			"/error",
+			"/message",
+			"/errors/detail"
+		]
+	},
+	"glue": "glue/fly_io.lua",
+	"models": {
+		"override": {
+			"mpg": {
+				"base_url": {
+					"default": "https://api.fly.io",
+					"env": false
+				},
+				"glue": false
+			},
+			"sprites": {
+				"base_url": {
+					"default": "https://api.sprites.dev/v1",
+					"env": false
+				},
+				"error_envelope": false,
+				"glue": "glue/fly_io_sprites.lua",
+				"options": {
+					"machines_base_url": {
+						"default": "https://api.machines.dev",
+						"doc": "the Machines API host (organization discovery for the token mint)",
+						"env": "FLY_API_HOSTNAME"
+					}
+				}
+			}
+		}
+	},
+	"name": "fly_io",
+	"parse_tag": "FlyIoParseError",
+	"title": "FlyIo",
+	"unknown_tag": "UnknownFlyIoError"
+}

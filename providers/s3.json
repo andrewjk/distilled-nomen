@@ -1,0 +1,18 @@
+{
+	"allow_unsupported": [
+		"streaming"
+	],
+	"auth": {
+		"kind": "none"
+	},
+	"base_url": {
+		"default": "https://s3.amazonaws.com"
+	},
+	"name": "s3",
+	"naming": {
+		"members": "wire"
+	},
+	"parse_tag": "S3ParseError",
+	"title": "S3",
+	"unknown_tag": "UnknownAwsError"
+}

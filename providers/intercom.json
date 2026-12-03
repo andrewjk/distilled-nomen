@@ -1,0 +1,38 @@
+{
+	"auth": {
+		"env": [
+			"INTERCOM_ACCESS_TOKEN",
+			"INTERCOM_API_KEY"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.intercom.io",
+		"env": "INTERCOM_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/errors/0/code",
+			"/code"
+		],
+		"message": [
+			"/errors/0/message",
+			"/message"
+		]
+	},
+	"headers": {
+		"Intercom-Version": "{api_version}"
+	},
+	"name": "intercom",
+	"options": {
+		"api_version": {
+			"default": "2.16",
+			"env": "INTERCOM_API_VERSION"
+		}
+	},
+	"parse_tag": "IntercomParseError",
+	"title": "Intercom",
+	"unknown_tag": "UnknownIntercomError"
+}

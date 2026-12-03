@@ -1,0 +1,60 @@
+{
+	"auth": {
+		"env": "EXA_API_KEY",
+		"from": "api_key",
+		"header": "x-api-key",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "https://api.exa.ai",
+		"env": "EXA_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/tag",
+		"message": [
+			"/error",
+			"/message"
+		]
+	},
+	"models": {
+		"override": {
+			"team_management": {
+				"auth": false,
+				"base_url": {
+					"default": "https://admin-api.exa.ai/team-management",
+					"env": false
+				},
+				"headers": {
+					"x-api-key": [
+						"{service_api_key}",
+						"{api_key}"
+					]
+				},
+				"options": {
+					"api_key": {
+						"env": "EXA_API_KEY",
+						"secret": true
+					},
+					"service_api_key": {
+						"env": "EXA_SERVICE_API_KEY",
+						"secret": true
+					}
+				},
+				"require_one_of": [
+					"service_api_key",
+					"api_key"
+				]
+			}
+		}
+	},
+	"name": "exa",
+	"naming": {
+		"operations": {
+			"ListWebsetsItems": "list_webset_items"
+		}
+	},
+	"parse_tag": "ExaParseError",
+	"title": "Exa",
+	"unknown_tag": "UnknownExaError"
+}

@@ -1,0 +1,41 @@
+{
+	"auth": {
+		"env": [
+			"AXIOM_TOKEN",
+			"AXIOM_API_KEY"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.axiom.co",
+		"env": "AXIOM_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/code",
+			"/error"
+		],
+		"message": [
+			"/message",
+			"/error"
+		]
+	},
+	"headers": {
+		"X-Axiom-Org-ID": "{org_id}"
+	},
+	"name": "axiom",
+	"options": {
+		"org_id": {
+			"doc": "organization (X-Axiom-Org-ID)",
+			"env": "AXIOM_ORG_ID"
+		}
+	},
+	"parse_tag": "AxiomParseError",
+	"title": "Axiom",
+	"transform_response": [
+		"strip_nulls"
+	],
+	"unknown_tag": "UnknownAxiomError"
+}

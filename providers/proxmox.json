@@ -1,0 +1,31 @@
+{
+	"base_url": {
+		"env": "PROXMOX_ENDPOINT",
+		"option": "endpoint"
+	},
+	"glue": "glue/proxmox.lua",
+	"headers": {
+		"Authorization": "PVEAPIToken={token_id}={token_secret}"
+	},
+	"name": "proxmox",
+	"options": {
+		"token_id": {
+			"env": "PROXMOX_TOKEN_ID",
+			"required": true,
+			"secret": true
+		},
+		"token_secret": {
+			"env": "PROXMOX_TOKEN_SECRET",
+			"required": true,
+			"secret": true
+		}
+	},
+	"parse_tag": "ProxmoxParseError",
+	"title": "Proxmox",
+	"transform_response": [
+		{
+			"unwrap": "data"
+		}
+	],
+	"unknown_tag": "UnknownProxmoxError"
+}

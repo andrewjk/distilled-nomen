@@ -1,0 +1,67 @@
+{
+	"auth": {
+		"env": [
+			"DIGITALOCEAN_TOKEN",
+			"DIGITALOCEAN_ACCESS_TOKEN",
+			"DIGITALOCEAN_API_KEY"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.digitalocean.com",
+		"env": "DIGITALOCEAN_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/id",
+			"/code"
+		],
+		"message": "/message"
+	},
+	"glue": "glue/digitalocean.lua",
+	"models": {
+		"override": {
+			"functions": {
+				"auth": {
+					"kind": "basic",
+					"password": "secret",
+					"username": "user"
+				},
+				"base_url": {
+					"default": false,
+					"env": false,
+					"option": "api_host"
+				},
+				"error_envelope": {
+					"message": "/error"
+				},
+				"glue": false,
+				"options": {
+					"secret": {
+						"doc": "access key secret, or the namespace key",
+						"required": true,
+						"secret": true
+					},
+					"user": {
+						"doc": "access key id, or the namespace uuid",
+						"required": true
+					}
+				}
+			}
+		}
+	},
+	"name": "digitalocean",
+	"options": {
+		"actions_base_url": {
+			"default": "https://actions.do-ai.run"
+		},
+		"inference_base_url": {
+			"default": "https://inference.do-ai.run"
+		}
+	},
+	"parse_tag": "DigitalOceanParseError",
+	"title": "DigitalOcean",
+	"unknown_tag": "UnknownDigitalOceanError"
+}

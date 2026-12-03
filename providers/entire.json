@@ -1,0 +1,57 @@
+{
+	"auth": {
+		"env": "ENTIRE_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://aws-us-east-2.api.entire.io",
+		"env": "ENTIRE_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_classes": {
+		"Gone": {
+			"categories": [
+				"NotFoundError"
+			]
+		},
+		"MisdirectedRequest": {
+			"categories": [
+				"BadRequestError"
+			]
+		},
+		"PayloadTooLarge": {
+			"categories": [
+				"BadRequestError"
+			]
+		},
+		"PreconditionFailed": {
+			"categories": [
+				"ConflictError"
+			]
+		},
+		"PreconditionRequired": {
+			"categories": [
+				"BadRequestError"
+			]
+		}
+	},
+	"glue": "glue/entire.lua",
+	"name": "entire",
+	"options": {
+		"core_base_url": {
+			"default": "https://us.console.entire.io",
+			"env": "ENTIRE_CORE_BASE_URL"
+		}
+	},
+	"parse_tag": "EntireParseError",
+	"status_map": {
+		"410": "Gone",
+		"412": "PreconditionFailed",
+		"413": "PayloadTooLarge",
+		"421": "MisdirectedRequest",
+		"428": "PreconditionRequired"
+	},
+	"title": "Entire",
+	"unknown_tag": "UnknownEntireError"
+}

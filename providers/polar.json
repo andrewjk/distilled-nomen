@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "POLAR_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.polar.sh",
+		"env": "POLAR_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "polar",
+	"parse_tag": "PolarParseError",
+	"title": "Polar",
+	"unknown_tag": "UnknownPolarError"
+}

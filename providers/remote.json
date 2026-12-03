@@ -1,0 +1,19 @@
+{
+	"auth": {
+		"env": [
+			"REMOTE_API_KEY",
+			"REMOTE_ACCESS_TOKEN"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://gateway.remote.com",
+		"env": "REMOTE_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "remote",
+	"parse_tag": "RemoteParseError",
+	"title": "Remote",
+	"unknown_tag": "UnknownRemoteError"
+}

@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "TYPESENSE_API_KEY",
+		"from": "api_key",
+		"header": "X-TYPESENSE-API-KEY",
+		"kind": "header"
+	},
+	"base_url": {
+		"env": "TYPESENSE_API_URL",
+		"option": "base_url"
+	},
+	"name": "typesense",
+	"parse_tag": "TypesenseParseError",
+	"title": "Typesense",
+	"unknown_tag": "UnknownTypesenseError"
+}

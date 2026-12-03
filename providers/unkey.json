@@ -1,0 +1,32 @@
+{
+	"auth": {
+		"env": "UNKEY_ROOT_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.unkey.com",
+		"env": "UNKEY_API_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": [
+			"/error/type",
+			"/error/code",
+			"/type",
+			"/code"
+		],
+		"message": [
+			"/error/detail",
+			"/error/title",
+			"/error/message",
+			"/detail",
+			"/title",
+			"/message"
+		]
+	},
+	"name": "unkey",
+	"parse_tag": "UnkeyParseError",
+	"title": "Unkey",
+	"unknown_tag": "UnknownUnkeyError"
+}

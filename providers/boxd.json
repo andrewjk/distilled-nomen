@@ -1,0 +1,41 @@
+{
+	"auth": {
+		"env": "BOXD_API_KEY",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://boxd.sh:9443",
+		"env": "BOXD_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "boxd",
+	"naming": {
+		"members": "wire"
+	},
+	"parse_tag": "BoxdParseError",
+	"proto": {
+		"descriptors": "descriptors.ts",
+		"options": {
+			"base_url": {
+				"default": "https://boxd.sh:9443",
+				"env": [
+					"BOXD_BASE_URL",
+					"BOXD_API_URL"
+				]
+			},
+			"token": {
+				"doc": "an API key (bxd_...) or a session token, sent as the bearer",
+				"env": [
+					"BOXD_API_KEY",
+					"BOXD_TOKEN"
+				],
+				"required": true,
+				"secret": true
+			}
+		},
+		"wire": "grpc-web"
+	},
+	"title": "Boxd",
+	"unknown_tag": "UnknownBoxdError"
+}

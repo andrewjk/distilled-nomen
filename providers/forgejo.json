@@ -1,0 +1,21 @@
+{
+	"auth": {
+		"env": "FORGEJO_TOKEN",
+		"from": "token",
+		"header": "Authorization",
+		"kind": "header",
+		"prefix": "token "
+	},
+	"base_url": {
+		"ensure_suffix": "/api/v1",
+		"env": "FORGEJO_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"message": "/message"
+	},
+	"name": "forgejo",
+	"parse_tag": "ForgejoParseError",
+	"title": "Forgejo",
+	"unknown_tag": "UnknownForgejoError"
+}

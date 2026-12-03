@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "MERCURY_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.mercury.com/api/v1",
+		"env": "MERCURY_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "mercury",
+	"parse_tag": "MercuryParseError",
+	"title": "Mercury",
+	"unknown_tag": "UnknownMercuryError"
+}

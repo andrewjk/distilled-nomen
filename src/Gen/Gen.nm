@@ -1,0 +1,787 @@
+import System
+import Distilled
+
+// The generator: a Distilled Smithy model + a provider spec -> one Nomen client module.
+//
+// Mirrors distilled-lua's generator (lua/distilled/gen/) for what the REST-JSON runtime
+// supports: http bindings, required/sensitive members, cursor pagination, declared
+// errors with their matchers, and the provider's options, auth and error envelope.
+//
+// Workarounds for Nomen compiler issues (FOLLOWUP.md in Nomen) shape this code: string
+// locals start as `"".copy()`, JSON is walked with borrowed children or copies from
+// non-nullable accessors (`field`, `text_of`), and no `return` sits inside a match arm.
+
+/**
+ * What one generation run produced.
+ **/
+pub mv struct GenResult {
+	pub var ok = false
+	pub mv message = ""
+	pub mv code = ""
+	pub mv readme = ""
+	pub var operations = 0
+	pub var skipped = 0
+}
+
+/**
+ * snake_case for an operation or member name: `GetProjectJWKS` -> `get_project_jwks`,
+ * `listAPIKeys` -> `list_api_keys`; other characters become `_`.
+ **/
+pub func snake_case = (view string name, out string) {
+	var sb = StringBuilder()
+	const s = name.to_string()
+	var prev_us = true
+	var i = 0
+	while i < s.length; i += 1 {
+		const c = s.char_code_at_or(i, 0)
+		const upper = c >= 65 && c <= 90
+		const lower = c >= 97 && c <= 122
+		const digit = c >= 48 && c <= 57
+		if !upper && !lower && !digit {
+			if !prev_us {
+				sb.append('_')
+				prev_us = true
+			}
+			continue
+		}
+		if upper && i > 0 && !prev_us {
+			const p = s.char_code_at_or(i - 1, 0)
+			const n = s.char_code_at_or(i + 1, 0)
+			const prev_lower = (p >= 97 && p <= 122) || (p >= 48 && p <= 57)
+			const prev_upper = p >= 65 && p <= 90
+			const next_lower = n >= 97 && n <= 122
+			if prev_lower || (prev_upper && next_lower) {
+				sb.append('_')
+			}
+		}
+		if upper {
+			sb.append((c + 32) as char)
+		} else {
+			sb.append(c as char)
+		}
+		prev_us = false
+	}
+	var out_text = sb.to_string()
+	while out_text.ends_with("_") {
+		out_text = out_text.substring(0, out_text.length - 1)
+	}
+	if out_text.length > 0 {
+		const first = out_text.char_code_at_or(0, 0)
+		if first >= 48 && first <= 57 {
+			out_text = "op_" + out_text
+		}
+	}
+	return out_text
+}
+
+/**
+ * PascalCase from a title or name: `DigitalOcean` stays, `fly-io` -> `FlyIo`.
+ **/
+pub func pascal_case = (view string name, out string) {
+	var sb = StringBuilder()
+	const s = name.to_string()
+	var up = true
+	var i = 0
+	while i < s.length; i += 1 {
+		const c = s.char_code_at_or(i, 0)
+		const upper = c >= 65 && c <= 90
+		const lower = c >= 97 && c <= 122
+		const digit = c >= 48 && c <= 57
+		if !upper && !lower && !digit {
+			up = true
+			continue
+		}
+		if up && lower {
+			sb.append((c - 32) as char)
+		} else {
+			sb.append(c as char)
+		}
+		up = false
+	}
+	return sb.to_string()
+}
+
+/**
+ * A Nomen string literal for `s` (quotes, backslashes, `\{`, newlines escaped).
+ **/
+pub func nomen_quote = (view string s, out string) {
+	var sb = StringBuilder()
+	sb.append('"')
+	var i = 0
+	while i < s.length; i += 1 {
+		const c = s.char_code_at_or(i, 0)
+		switch {
+			case c == 34 {
+				sb.append_string_view("\\\"")
+			}
+			case c == 92 {
+				sb.append_string_view("\\\\")
+			}
+			case c == 10 {
+				sb.append_string_view("\\n")
+			}
+			case c == 13 {
+				sb.append_string_view("\\r")
+			}
+			case c == 9 {
+				sb.append_string_view("\\t")
+			}
+			case _ {
+				sb.append(c as char)
+			}
+		}
+	}
+	sb.append('"')
+	return sb.to_string()
+}
+
+// The shape name without its namespace: `com.neon.api#NotFound` -> `NotFound`.
+func local_name = (view string id, out string) {
+	const s = id.to_string()
+	const hash = s.index_of("#")
+	if hash < 0 {
+		return s
+	}
+	return s.substring(hash + 1, s.length)
+}
+
+// A doc comment from a documentation trait: its first paragraph, at most six lines.
+func doc_comment = (view string doc, view string indent, out string) {
+	const d = doc.to_string().trim()
+	if d.length == 0 {
+		return "".copy()
+	}
+	var para = d.copy()
+	const blank = d.index_of("\n\n")
+	if blank >= 0 {
+		para = d.substring(0, blank)
+	}
+	para = para.replace_all("**/", "* /").replace_all("\r", "")
+	var sb = StringBuilder()
+	sb.append_string_view(indent)
+	sb.append_string_view("/**\n")
+	var start = 0
+	var lines = 0
+	while start <= para.length && lines < 6 {
+		var end = para.index_of_from("\n", start)
+		if end < 0 {
+			end = para.length
+		}
+		sb.append_string_view(indent)
+		sb.append_string_view(" * ")
+		sb.append_string_view(para.substring(start, end).trim())
+		sb.append('\n')
+		start = end + 1
+		lines += 1
+	}
+	sb.append_string_view(indent)
+	sb.append_string_view(" **/\n")
+	return sb.to_string()
+}
+
+// Insertion sort, for deterministic output.
+func sort_strings = (ref List<string> xs) {
+	var i = 1
+	while i < xs.length; i += 1 {
+		var j = i
+		while j > 0 {
+			const a = xs.at_or_panic(j - 1)
+			const b = xs.at_or_panic(j)
+			if string_less(b, a) {
+				xs.set_or_panic(j - 1, b.copy())
+				xs.set_or_panic(j, a.copy())
+				j -= 1
+			} else {
+				break
+			}
+		}
+	}
+}
+
+func string_less = (view string a, view string b, out bool) {
+	var i = 0
+	while i < a.length && i < b.length; i += 1 {
+		const x = a.char_code_at_or(i, 0)
+		const y = b.char_code_at_or(i, 0)
+		if x != y {
+			return x < y
+		}
+	}
+	return a.length < b.length
+}
+
+// Whether `shapes[id]` or the member traits mark it sensitive.
+func is_sensitive = (Value shapes, Value member, out bool) {
+	const traits = member.field("traits")
+	if traits.has("smithy.api#sensitive") {
+		return true
+	}
+	const target = shapes.field(member.text_of("target"))
+	const target_traits = target.field("traits")
+	return target_traits.has("smithy.api#sensitive")
+}
+
+// Dotted paths of sensitive members under the shape `id` (structures, lists of them).
+// No early returns and no reassigned string locals: both crashed here on aarch64.
+func sensitive_paths = (Value shapes, view string id, view string prefix, int depth, ref List<string> found) {
+	if depth <= 6 {
+		const shape = shapes.field(id)
+		const kind = shape.text_of("type")
+		if kind == "list" || kind == "set" {
+			const target = shape.field("member").text_of("target")
+			sensitive_paths(shapes, target, prefix, depth + 1, ref found)
+		}
+		if kind == "structure" {
+			sensitive_members(shapes, shape.field("members"), prefix, depth, ref found)
+		}
+	}
+}
+
+func sensitive_members = (Value shapes, Value members, view string prefix, int depth, ref List<string> found) {
+	var i = 0
+	while i < members.length(); i += 1 {
+		const member = members.at(i)
+		const path = join_path(prefix, wire_name(members.key_at(i), member))
+		if is_sensitive(shapes, member) {
+			found.push(path.copy())
+		} else {
+			sensitive_paths(shapes, member.text_of("target"), path, depth + 1, ref found)
+		}
+	}
+}
+
+// A member's JSON name: its jsonName trait, else its name.
+func wire_name = (view string name, Value member, out string) {
+	const traits = member.field("traits")
+	if traits.has("smithy.api#jsonName") {
+		return traits.text_of("smithy.api#jsonName")
+	}
+	return name.to_string()
+}
+
+func join_path = (view string prefix, view string name, out string) {
+	if prefix.length == 0 {
+		return name.to_string()
+	}
+	return prefix.to_string() + "." + name.to_string()
+}
+
+// Distilled's errorCategories, as category-constant expressions.
+func error_categories = (Value traits, out string) {
+	var parts = List<string>()
+	const status = traits.field("smithy.api#httpError")
+	if status.is_number() {
+		const n = status.as_int()
+		switch {
+			case n == 401 || n == 403 {
+				parts.push("AUTH_ERROR".copy())
+			}
+			case n == 402 {
+				parts.push("QUOTA_ERROR".copy())
+			}
+			case n == 400 || n == 404 || n == 405 || n == 406 || n == 410 || n == 413 || n == 415
+				|| n == 422 {
+				parts.push("BAD_REQUEST_ERROR".copy())
+			}
+			case n == 408 || n == 504 {
+				parts.push("TIMEOUT_ERROR".copy())
+			}
+			case n == 409 {
+				parts.push("CONFLICT_ERROR".copy())
+			}
+			case n == 429 {
+				parts.push("THROTTLING_ERROR".copy())
+			}
+			case n >= 500 && n < 600 {
+				parts.push("SERVER_ERROR".copy())
+			}
+		}
+	}
+	if traits.has("smithy.api#retryable") {
+		parts.push("RETRYABLE_ERROR".copy())
+		const r = traits.field("smithy.api#retryable")
+		if r.get_bool("throttling") ?? false {
+			parts.push("THROTTLING_ERROR".copy())
+		}
+	}
+	const declared = traits.field("distilled.errors#categories")
+	var i = 0
+	while i < declared.length(); i += 1 {
+		const name = declared.at(i).as_string()
+		const bit = category_bit(name)
+		if bit != 0 {
+			parts.push(const_name(name))
+		}
+	}
+	if parts.length == 0 {
+		return "0".copy()
+	}
+	var sb = StringBuilder()
+	i = 0
+	while i < parts.length; i += 1 {
+		if i > 0 {
+			sb.append_string_view(" | ")
+		}
+		sb.append_string_view(parts.at_or_panic(i))
+	}
+	return sb.to_string()
+}
+
+// `AuthError` -> `AUTH_ERROR`.
+func const_name = (view string category, out string) {
+	return snake_case(category).to_uppercase()
+}
+
+// Lines that declare one error's matchers (`var m = Matcher() ...`), or "" plus a comment
+// when a matcher uses something the runtime does not support (regex, headers).
+func emit_matcher = (Value m, view string error_var, view string var_name, ref StringBuilder sb) {
+	if m.has("headers") {
+		sb.append_string_view("\t// matcher skipped: header constraints are not supported yet\n")
+		return
+	}
+	const message = m.field("message")
+	if message.is_object() && message.has("matches") {
+		sb.append_string_view("\t// matcher skipped: regex message constraints are not supported yet\n")
+		return
+	}
+	sb.append_string_view("\tvar m_\{var_name} = Matcher()\n")
+	if m.has("status") {
+		sb.append_string_view("\tm_\{var_name}.status = \{m.field("status").as_int()}\n")
+	}
+	if m.has("code") {
+		sb.append_string_view("\tm_\{var_name}.code = \{nomen_quote(m.text_of("code"))}\n")
+	}
+	if message.is_string() {
+		sb.append_string_view("\tm_\{var_name}.message = \{nomen_quote(message.as_string())}\n")
+	}
+	if message.is_object() && message.has("includes") {
+		sb.append_string_view("\tm_\{var_name}.message = \{nomen_quote(message.text_of("includes"))}\n")
+	}
+	const body = m.field("body")
+	var i = 0
+	while i < body.length(); i += 1 {
+		const expected = body.at(i)
+		var text = expected.as_string()
+		if expected.is_object() {
+			text = expected.text_of("includes")
+		}
+		sb.append_string_view("\tm_\{var_name}.body_pointers.push(\{nomen_quote(body.key_at(i))})\n")
+		sb.append_string_view("\tm_\{var_name}.body_values.push(\{nomen_quote(text)})\n")
+	}
+	sb.append_string_view("\te_\{error_var}.matchers.push(mv m_\{var_name})\n")
+}
+
+/**
+ * Generate the client module for `model` (a parsed Smithy JSON model) with provider spec
+ * `provider`. `type_name` is the client struct's name (`Neon`, `HetznerServers`).
+ **/
+pub func generate = (Value model, Value provider, view string type_name, out GenResult) {
+	var res = GenResult()
+	const shapes = model.field("shapes")
+	const tn = type_name.to_string()
+	const prefix = snake_case(tn)
+
+	// The service and its operations (sorted by snake name, for stable output).
+	var service_id = "".copy()
+	var i = 0
+	while i < shapes.length(); i += 1 {
+		if shapes.at(i).text_of("type") == "service" {
+			service_id = shapes.key_at(i)
+		}
+	}
+	if service_id.length == 0 {
+		res.message = "no service shape"
+		return res
+	}
+	const service = shapes.field(service_id)
+	const service_traits = service.field("traits")
+	const service_paginated = service_traits.field("smithy.api#paginated")
+	const op_refs = service.field("operations")
+	var op_ids = List<string>()
+	i = 0
+	while i < op_refs.length(); i += 1 {
+		op_ids.push(op_refs.at(i).text_of("target"))
+	}
+	// Resources can hold operations too.
+	const resources = service.field("resources")
+	i = 0
+	while i < resources.length(); i += 1 {
+		const r = shapes.field(resources.at(i).text_of("target"))
+		const r_ops = r.field("operations")
+		var j = 0
+		while j < r_ops.length(); j += 1 {
+			op_ids.push(r_ops.at(j).text_of("target"))
+		}
+	}
+	var keyed = List<string>()
+	i = 0
+	while i < op_ids.length; i += 1 {
+		const id = op_ids.at_or_panic(i)
+		keyed.push(snake_case(local_name(id)) + " " + id)
+	}
+	sort_strings(ref keyed)
+
+	const title = provider.text_of("title")
+	var methods = StringBuilder()
+	var funcs = StringBuilder()
+	var readme_ops = StringBuilder()
+	var used = List<string>()
+	used.push("client".copy())
+	used.push("set".copy())
+	used.push("next_page".copy())
+	used.push("collect".copy())
+
+	i = 0
+	while i < keyed.length; i += 1 {
+		const entry = keyed.at_or_panic(i)
+		const space = entry.index_of(" ")
+		var method = entry.substring(0, space)
+		const op_id = entry.substring(space + 1, entry.length)
+		const op = shapes.field(op_id)
+		const traits = op.field("traits")
+		const http = traits.field("smithy.api#http")
+		if !http.is_object() {
+			res.skipped += 1
+			continue
+		}
+		var taken = false
+		var u = 0
+		while u < used.length; u += 1 {
+			if used.at_or_panic(u) == method {
+				taken = true
+			}
+		}
+		if taken {
+			method = method + "_op"
+		}
+		used.push(method.copy())
+		const fname = prefix + "_op_" + method
+		const op_name = local_name(op_id)
+
+		var f = StringBuilder()
+		f.append_string_view("func \{fname} = (out Operation) {\n")
+		f.append_string_view("\tvar op = Operation(\{nomen_quote(op_name)}, \{nomen_quote(http.text_of("method"))}, \{nomen_quote(http.text_of("uri"))})\n")
+
+		// Input members.
+		const input = shapes.field(op.field("input").text_of("target"))
+		const members = input.field("members")
+		var m = 0
+		while m < members.length(); m += 1 {
+			const name = members.key_at(m)
+			const member = members.at(m)
+			const mt = member.field("traits")
+			var bind = "Bind.body".copy()
+			var wire = name.copy()
+			if mt.has("smithy.api#jsonName") {
+				wire = mt.text_of("smithy.api#jsonName")
+			}
+			switch {
+				case mt.has("smithy.api#httpLabel") {
+					bind = "Bind.label".copy()
+					wire = name.copy()
+				}
+				case mt.has("smithy.api#httpQuery") {
+					bind = "Bind.query".copy()
+					wire = mt.text_of("smithy.api#httpQuery")
+				}
+				case mt.has("smithy.api#httpHeader") {
+					bind = "Bind.header".copy()
+					wire = mt.text_of("smithy.api#httpHeader")
+				}
+				case mt.has("smithy.api#httpPayload") {
+					bind = "Bind.payload".copy()
+				}
+				case mt.has("smithy.api#httpQueryParams") {
+					bind = "Bind.query_params".copy()
+				}
+			}
+			const required = mt.has("smithy.api#required")
+			const sensitive = is_sensitive(shapes, member)
+			f.append_string_view("\top.member(\{nomen_quote(name)}, \{nomen_quote(wire)}, \{bind}, \{required}, \{sensitive})\n")
+		}
+
+		// Output: sensitive paths and raw responses.
+		const output_id = op.field("output").text_of("target")
+		if output_id.length > 0 {
+			var found = List<string>()
+			sensitive_paths(shapes, output_id, "", 0, ref found)
+			var k = 0
+			while k < found.length; k += 1 {
+				f.append_string_view("\top.sensitive(\{nomen_quote(found.at_or_panic(k))})\n")
+			}
+			const out_members = shapes.field(output_id).field("members")
+			k = 0
+			while k < out_members.length(); k += 1 {
+				const omt = out_members.at(k).field("traits")
+				if omt.has("com.distilled.openapi#rawResponse") || omt.has("smithy.api#httpPayload") {
+					const target = shapes.field(out_members.at(k).text_of("target"))
+					const tk = target.text_of("type")
+					if omt.has("com.distilled.openapi#rawResponse") || tk == "blob" || tk == "string" {
+						f.append_string_view("\top.raw_response = true\n")
+					}
+				}
+			}
+		}
+
+		// Pagination: the operation's trait over the service's defaults.
+		const pg = traits.field("smithy.api#paginated")
+		var paginated = false
+		if pg.is_object() {
+			var input_token = pg.text_of("inputToken")
+			var output_token = pg.text_of("outputToken")
+			var items = pg.text_of("items")
+			var page_size = pg.text_of("pageSize")
+			if input_token.length == 0 {
+				input_token = service_paginated.text_of("inputToken")
+			}
+			if output_token.length == 0 {
+				output_token = service_paginated.text_of("outputToken")
+			}
+			if items.length == 0 {
+				items = service_paginated.text_of("items")
+			}
+			if items.length == 0 {
+				items = provider.field("pagination").text_of("items_fallback")
+			}
+			if page_size.length == 0 {
+				page_size = service_paginated.text_of("pageSize")
+			}
+			if input_token.length > 0 && output_token.length > 0 {
+				paginated = true
+				f.append_string_view("\top.paginate(\{nomen_quote(input_token)}, \{nomen_quote(output_token)}, \{nomen_quote(items)}, \{nomen_quote(page_size)})\n")
+			}
+		}
+
+		// Declared errors.
+		const errs = op.field("errors")
+		var e = 0
+		while e < errs.length(); e += 1 {
+			const eid = errs.at(e).text_of("target")
+			const shape = shapes.field(eid)
+			const et = shape.field("traits")
+			const tag = local_name(eid)
+			const retryable = et.has("smithy.api#retryable")
+			const throttling = et.field("smithy.api#retryable").get_bool("throttling") ?? false
+			const v = "\{e}"
+			f.append_string_view("\tvar e_\{v} = error_def(\{nomen_quote(tag)}, \{error_categories(et)}, \{retryable}, \{throttling})\n")
+			const matchers = et.field("com.distilled.openapi#errorMatchers")
+			if matchers.length() > 0 {
+				var k = 0
+				while k < matchers.length(); k += 1 {
+					emit_matcher(matchers.at(k), v, "\{e}_\{k}", ref f)
+				}
+			} else {
+				const status = et.field("smithy.api#httpError")
+				if status.is_number() {
+					f.append_string_view("\te_\{v}.matchers.push(status_matcher(\{status.as_int()}))\n")
+				}
+			}
+			f.append_string_view("\top.error_def(mv e_\{v})\n")
+		}
+		f.append_string_view("\treturn op\n}\n\n")
+		funcs.append_string_view(f.to_string())
+
+		// The method on the client struct.
+		const doc = traits.text_of("smithy.api#documentation")
+		methods.append_string_view(doc_comment(doc, "\t"))
+		methods.append_string_view("\tpub func \{method} = (ref self, ref Value input, out Value ! CallError) {\n")
+		methods.append_string_view("\t\treturn self.client.call(ref input, \{fname}())\n\t}\n\n")
+		if paginated {
+			methods.append_string_view("\t/** Pages of `\{method}`: advance with `next_page`, or drain with `collect`. **/\n")
+			methods.append_string_view("\tpub func \{method}_pages = (ref self, ref Value input, out Pages) {\n")
+			methods.append_string_view("\t\treturn pages_for(\{fname}(), ref input)\n\t}\n\n")
+		}
+		var summary = doc.copy()
+		const nl = summary.index_of("\n")
+		if nl >= 0 {
+			summary = summary.substring(0, nl)
+		}
+		readme_ops.append_string_view("| `\{method}` | `\{http.text_of("method")} \{http.text_of("uri")}` | \{summary.replace_all("|", "\\|")} |\n")
+		res.operations += 1
+	}
+
+	// The client set-up.
+	var c = StringBuilder()
+	c.append_string_view("func \{prefix}_client = (out Client) {\n\tvar c = Client()\n")
+	c.append_string_view("\tc.config.title = \{nomen_quote(title)}\n")
+	var option_names = List<string>()
+	var readme_options = StringBuilder()
+	const auth = provider.field("auth")
+	const auth_kind = auth.text_of("kind")
+	const auth_from = auth.text_of("from")
+	const auth_optional = auth.get_bool("optional") ?? false
+	var auth_env = env_text(auth.field("env"))
+	if auth_from.length > 0 && (auth_kind == "bearer" || auth_kind == "header") {
+		c.append_string_view("\tc.config.option(\{nomen_quote(auth_from)}, \"\", \{nomen_quote(auth_env)}, \{!auth_optional}, true)\n")
+		option_names.push(auth_from.copy())
+		readme_options.append_string_view("| `\{auth_from}` | \{auth_env} | credential |\n")
+	}
+	const base = provider.field("base_url")
+	var base_option = "base_url".copy()
+	if base.is_object() {
+		const opt = base.text_of("option")
+		if opt.length > 0 && base.kind_of("option") == JsonKind.string {
+			base_option = opt.copy()
+		}
+		var default_url = "".copy()
+		if base.kind_of("default") == JsonKind.string {
+			default_url = base.text_of("default")
+		}
+		var base_env = "".copy()
+		if base.kind_of("env") != JsonKind.bool {
+			base_env = env_text(base.field("env"))
+		}
+		c.append_string_view("\tc.config.option(\{nomen_quote(base_option)}, \{nomen_quote(default_url)}, \{nomen_quote(base_env)}, false, false)\n")
+		option_names.push(base_option.copy())
+		readme_options.append_string_view("| `\{base_option}` | \{base_env} | default `\{default_url}` |\n")
+	}
+	const options = provider.field("options")
+	i = 0
+	while i < options.length(); i += 1 {
+		const name = options.key_at(i)
+		var known = false
+		var k = 0
+		while k < option_names.length; k += 1 {
+			if option_names.at_or_panic(k) == name {
+				known = true
+			}
+		}
+		if known {
+			continue
+		}
+		const o = options.at(i)
+		var dflt = "".copy()
+		if o.kind_of("default") == JsonKind.string {
+			dflt = o.text_of("default")
+		}
+		const oenv = env_text(o.field("env"))
+		const req = o.get_bool("required") ?? false
+		const secret = o.get_bool("secret") ?? false
+		c.append_string_view("\tc.config.option(\{nomen_quote(name)}, \{nomen_quote(dflt)}, \{nomen_quote(oenv)}, \{req}, \{secret})\n")
+		option_names.push(name.copy())
+		readme_options.append_string_view("| `\{name}` | \{oenv} | \{o.text_of("doc")} |\n")
+	}
+	c.append_string_view("\tc.config.base_url_option = \{nomen_quote(base_option)}\n")
+	switch {
+		case auth_kind == "bearer" {
+			c.append_string_view("\tc.config.auth = AuthKind.bearer\n\tc.config.auth_option = \{nomen_quote(auth_from)}\n")
+		}
+		case auth_kind == "header" {
+			c.append_string_view("\tc.config.auth = AuthKind.header\n\tc.config.auth_option = \{nomen_quote(auth_from)}\n")
+			c.append_string_view("\tc.config.auth_header = \{nomen_quote(auth.text_of("header"))}\n")
+		}
+		case auth_kind == "basic" {
+			c.append_string_view("\tc.config.auth = AuthKind.basic\n")
+			c.append_string_view("\tc.config.auth_user_option = \{nomen_quote(auth.text_of("username"))}\n")
+			c.append_string_view("\tc.config.auth_password_option = \{nomen_quote(auth.text_of("password"))}\n")
+		}
+	}
+	const headers = provider.field("headers")
+	i = 0
+	while i < headers.length(); i += 1 {
+		const hv = headers.at(i)
+		if hv.is_string() {
+			c.append_string_view("\tc.config.headers.add(\{nomen_quote(headers.key_at(i))}, \{nomen_quote(hv.as_string())})\n")
+		}
+	}
+	var unknown_tag = provider.text_of("unknown_tag")
+	if unknown_tag.length == 0 {
+		unknown_tag = "Unknown" + tn + "Error"
+	}
+	var parse_tag = provider.text_of("parse_tag")
+	if parse_tag.length == 0 {
+		parse_tag = tn + "ParseError"
+	}
+	c.append_string_view("\tc.config.unknown_tag = \{nomen_quote(unknown_tag)}\n")
+	c.append_string_view("\tc.config.parse_tag = \{nomen_quote(parse_tag)}\n")
+	const envelope = provider.field("error_envelope")
+	var code_ptrs = pointer_list(envelope.field("code"))
+	var message_ptrs = pointer_list(envelope.field("message"))
+	if !envelope.has("code") {
+		code_ptrs.push("/code".copy())
+		code_ptrs.push("/error/code".copy())
+	}
+	if !envelope.has("message") {
+		message_ptrs.push("/message".copy())
+		message_ptrs.push("/error".copy())
+		message_ptrs.push("/error/message".copy())
+	}
+	i = 0
+	while i < code_ptrs.length; i += 1 {
+		c.append_string_view("\tc.config.code_pointers.push(\{nomen_quote(code_ptrs.at_or_panic(i))})\n")
+	}
+	i = 0
+	while i < message_ptrs.length; i += 1 {
+		c.append_string_view("\tc.config.message_pointers.push(\{nomen_quote(message_ptrs.at_or_panic(i))})\n")
+	}
+	c.append_string_view("\treturn c\n}\n")
+
+	// Assemble the module.
+	var sb = StringBuilder()
+	sb.append_string_view("// Generated by distilled-nomen from a Distilled model. Do not edit: regenerate with\n")
+	sb.append_string_view("// `nomen run -- generate`. Operations: \{res.operations} (\{res.skipped} without HTTP bindings skipped).\n\n")
+	// No `import Distilled`: a child namespace sees its parent, and importing it only warns.
+	sb.append_string_view("import System\n\n")
+	const sdoc = service_traits.text_of("smithy.api#documentation")
+	var head_doc = doc_comment(sdoc, "")
+	if head_doc.length == 0 {
+		head_doc = "/**\n * The \{title} API.\n **/\n"
+	}
+	sb.append_string_view(head_doc)
+	sb.append_string_view("pub mv struct \{tn} {\n")
+	sb.append_string_view("\t/** The runtime client: options, retry policy, transport. **/\n")
+	sb.append_string_view("\tpub mv Client client = \{prefix}_client()\n\n")
+	sb.append_string_view("\t/** Set a client option (see the README for the list). **/\n")
+	sb.append_string_view("\tpub func set = (ref self, view string name, view string value) {\n\t\tself.client.set(name, value)\n\t}\n\n")
+	sb.append_string_view("\t/** The next page of a `<op>_pages` traversal. **/\n")
+	sb.append_string_view("\tpub func next_page = (ref self, ref Pages pages, out Value ! CallError) {\n\t\treturn self.client.next_page(ref pages)\n\t}\n\n")
+	sb.append_string_view("\t/** Every remaining item of a `<op>_pages` traversal (`limit` 0: all). **/\n")
+	sb.append_string_view("\tpub func collect = (ref self, ref Pages pages, int limit, out Value ! CallError) {\n\t\treturn self.client.collect(ref pages, limit)\n\t}\n\n")
+	sb.append_string_view(methods.to_string())
+	sb.append_string_view("}\n\n")
+	sb.append_string_view(c.to_string())
+	sb.append_string_view("\n")
+	sb.append_string_view(funcs.to_string())
+	res.code = sb.to_string()
+
+	var r = StringBuilder()
+	r.append_string_view("# \{title} (`\{tn}`)\n\nGenerated by distilled-nomen from Distilled's model. ")
+	r.append_string_view("\{res.operations} operations.\n\n```nomen\nimport Distilled\nimport Distilled::\{tn}\n\nvar client = \{tn}()\n```\n\n")
+	r.append_string_view("## Options\n\n| Option | Environment | Notes |\n| --- | --- | --- |\n")
+	r.append_string_view(readme_options.to_string())
+	r.append_string_view("\n## Operations\n\n| Method | HTTP | Summary |\n| --- | --- | --- |\n")
+	r.append_string_view(readme_ops.to_string())
+	res.readme = r.to_string()
+	res.ok = true
+	return res
+}
+
+// An `env` spec (a name, or a list of names) as the runtime's comma-separated form.
+func env_text = (Value env, out string) {
+	if env.is_string() {
+		return env.as_string()
+	}
+	var sb = StringBuilder()
+	var i = 0
+	while i < env.length(); i += 1 {
+		if i > 0 {
+			sb.append(',')
+		}
+		sb.append_string_view(env.at(i).as_string())
+	}
+	return sb.to_string()
+}
+
+// A pointer spec (a pointer, or a list of them) as a list.
+func pointer_list = (Value spec, out List<string>) {
+	var xs = List<string>()
+	if spec.is_string() {
+		xs.push(spec.as_string())
+		return xs
+	}
+	var i = 0
+	while i < spec.length(); i += 1 {
+		xs.push(spec.at(i).as_string())
+	}
+	return xs
+}

@@ -1,0 +1,24 @@
+{
+	"allow_unsupported": [
+		"streaming"
+	],
+	"auth": {
+		"kind": "none"
+	},
+	"base_url": {
+		"default": "https://amazonaws.com"
+	},
+	"models": {
+		"skip": [
+			"s3",
+			"ses_events"
+		]
+	},
+	"name": "aws",
+	"naming": {
+		"members": "wire"
+	},
+	"parse_tag": "ParseError",
+	"title": "AWS",
+	"unknown_tag": "UnknownAwsError"
+}

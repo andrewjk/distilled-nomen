@@ -1,0 +1,44 @@
+{
+	"auth": {
+		"env": "NSC_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://global.namespaceapis.com",
+		"env": "NSC_GLOBAL_URL",
+		"option": "global_base_url"
+	},
+	"empty_json_body": true,
+	"error_envelope": {
+		"code": "/code",
+		"message": "/message"
+	},
+	"glue": "glue/namespacelabs.lua",
+	"name": "namespacelabs",
+	"options": {
+		"compute_base_url": {
+			"env": [
+				"NSC_COMPUTE_URL",
+				"NSC_ENDPOINT"
+			]
+		},
+		"private_api_base_url": {
+			"default": "https://private-api.global.namespaceapis.com",
+			"env": "NSC_PRIVATE_API_URL"
+		},
+		"region": {
+			"default": "us",
+			"env": "NSC_REGION"
+		},
+		"storage_base_url": {
+			"env": "NSC_STORAGE_URL"
+		}
+	},
+	"parse_tag": "NamespaceLabsParseError",
+	"title": "NamespaceLabs",
+	"unknown_fields": {
+		"details": "/details"
+	},
+	"unknown_tag": "UnknownNamespaceLabsError"
+}

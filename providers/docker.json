@@ -1,0 +1,17 @@
+{
+	"auth": {
+		"env": "DOCKER_API_KEY",
+		"from": "api_key",
+		"kind": "bearer",
+		"optional": true
+	},
+	"base_url": {
+		"default": "http://localhost/v1.56",
+		"env": "DOCKER_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "docker",
+	"parse_tag": "DockerParseError",
+	"title": "Docker",
+	"unknown_tag": "UnknownDockerError"
+}

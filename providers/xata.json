@@ -1,0 +1,16 @@
+{
+	"auth": {
+		"env": "XATA_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://api.xata.tech",
+		"env": "XATA_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "xata",
+	"parse_tag": "XataParseError",
+	"title": "Xata",
+	"unknown_tag": "UnknownXataError"
+}

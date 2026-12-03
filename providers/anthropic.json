@@ -1,0 +1,34 @@
+{
+	"auth": {
+		"env": "ANTHROPIC_API_KEY",
+		"from": "api_key",
+		"header": "x-api-key",
+		"kind": "header"
+	},
+	"base_url": {
+		"default": "https://api.anthropic.com",
+		"env": "ANTHROPIC_BASE_URL",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/error/type",
+		"message": "/error/message"
+	},
+	"headers": {
+		"anthropic-version": "{version}"
+	},
+	"name": "anthropic",
+	"options": {
+		"version": {
+			"default": "2026-10-21",
+			"doc": "anthropic-version header",
+			"env": "ANTHROPIC_VERSION"
+		}
+	},
+	"parse_tag": "AnthropicParseError",
+	"status_map": {
+		"529": "ServiceUnavailable"
+	},
+	"title": "Anthropic",
+	"unknown_tag": "UnknownAnthropicError"
+}

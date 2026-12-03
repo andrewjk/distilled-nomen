@@ -1,0 +1,22 @@
+{
+	"auth": {
+		"env": "NEON_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://console.neon.tech/api/v2",
+		"env": "NEON_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "neon",
+	"naming": {
+		"members": "wire"
+	},
+	"pagination": {
+		"items_fallback": "items"
+	},
+	"parse_tag": "NeonParseError",
+	"title": "Neon",
+	"unknown_tag": "UnknownNeonError"
+}

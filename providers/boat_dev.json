@@ -1,0 +1,29 @@
+{
+	"auth": {
+		"env": "BOAT_API_KEY",
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://boat.dev/api/v1",
+		"env": [
+			"BOAT_API_BASE_URL",
+			"BOAT_API_BASE"
+		],
+		"option": "base_url"
+	},
+	"headers": {
+		"X-Boat-Org": "{org}"
+	},
+	"name": "boat_dev",
+	"options": {
+		"org": {
+			"doc": "organization (X-Boat-Org)",
+			"env": "BOAT_ORG"
+		}
+	},
+	"parse_tag": "BoatParseError",
+	"stream_framing": "ndjson",
+	"title": "Boat",
+	"unknown_tag": "UnknownBoatError"
+}

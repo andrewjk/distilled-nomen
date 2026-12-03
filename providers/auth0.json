@@ -1,0 +1,24 @@
+{
+	"auth": {
+		"env": "AUTH0_MANAGEMENT_TOKEN",
+		"from": "token",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://{domain}/api/v2",
+		"env": "AUTH0_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "auth0",
+	"options": {
+		"domain": {
+			"doc": "tenant domain, e.g. acme.eu.auth0.com",
+			"env": "AUTH0_DOMAIN",
+			"strip_scheme": true,
+			"trim_slash": true
+		}
+	},
+	"parse_tag": "Auth0ParseError",
+	"title": "Auth0",
+	"unknown_tag": "UnknownAuth0Error"
+}

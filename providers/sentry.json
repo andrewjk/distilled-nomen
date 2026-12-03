@@ -1,0 +1,22 @@
+{
+	"auth": {
+		"env": [
+			"SENTRY_AUTH_TOKEN",
+			"SENTRY_API_KEY"
+		],
+		"from": "api_key",
+		"kind": "bearer"
+	},
+	"base_url": {
+		"default": "https://sentry.io",
+		"env": [
+			"SENTRY_URL",
+			"SENTRY_API_BASE_URL"
+		],
+		"option": "base_url"
+	},
+	"name": "sentry",
+	"parse_tag": "SentryParseError",
+	"title": "Sentry",
+	"unknown_tag": "UnknownSentryError"
+}

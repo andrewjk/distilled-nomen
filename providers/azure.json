@@ -1,0 +1,61 @@
+{
+	"auth": {
+		"env": "AZURE_BEARER_TOKEN",
+		"from": "bearer_token",
+		"kind": "bearer",
+		"optional": true
+	},
+	"base_url": {
+		"default": "https://management.azure.com",
+		"env": "AZURE_API_BASE_URL",
+		"option": "api_base_url"
+	},
+	"name": "azure",
+	"naming": {
+		"members": "wire"
+	},
+	"oauth": {
+		"auth": "form",
+		"client_id": "client_id",
+		"client_secret": "client_secret",
+		"into": "bearer_token",
+		"label": "Entra ID token request",
+		"refresh_window_s": 300,
+		"required": true,
+		"scope": "scope",
+		"token_url": "{authority_host}/{tenant_id}/oauth2/v2.0/token"
+	},
+	"options": {
+		"authority_host": {
+			"default": "https://login.microsoftonline.com",
+			"doc": "the Entra ID host of the cloud",
+			"env": "AZURE_AUTHORITY_HOST",
+			"trim_slash": true
+		},
+		"client_id": {
+			"doc": "service principal (app) id, with client_secret",
+			"env": "AZURE_CLIENT_ID"
+		},
+		"client_secret": {
+			"doc": "service principal secret: a token is requested from Entra ID and reused",
+			"env": "AZURE_CLIENT_SECRET",
+			"secret": true
+		},
+		"scope": {
+			"default": "https://management.azure.com/.default",
+			"doc": "the token scope (another cloud: its ARM host + /.default)"
+		},
+		"subscription_id": {
+			"doc": "fills `{subscriptionId}` when an operation's input leaves it out",
+			"env": "AZURE_SUBSCRIPTION_ID"
+		},
+		"tenant_id": {
+			"doc": "Azure tenant (directory) ID",
+			"env": "AZURE_TENANT_ID"
+		}
+	},
+	"parse_tag": "AzureParseError",
+	"protocol": "distilled.protocol.azure",
+	"title": "Azure",
+	"unknown_tag": "UnknownAzureError"
+}

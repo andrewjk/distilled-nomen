@@ -1,0 +1,17 @@
+{
+	"auth": {
+		"env": "INFISICAL_TOKEN",
+		"from": "api_key",
+		"kind": "bearer",
+		"optional": true
+	},
+	"base_url": {
+		"default": "https://us.infisical.com",
+		"env": "INFISICAL_API_BASE_URL",
+		"option": "base_url"
+	},
+	"name": "infisical",
+	"parse_tag": "InfisicalParseError",
+	"title": "Infisical",
+	"unknown_tag": "UnknownInfisicalError"
+}

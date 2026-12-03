@@ -1,0 +1,28 @@
+{
+	"auth": {
+		"env": [
+			"ZEROSSL_ACCESS_KEY",
+			"ZERO_SSL_KEY"
+		],
+		"from": "access_key",
+		"header": "Authorization",
+		"kind": "header",
+		"prefix": "ApiKey "
+	},
+	"base_url": {
+		"default": "https://api.zerossl.com",
+		"option": "base_url"
+	},
+	"error_envelope": {
+		"code": "/error/code",
+		"message": [
+			"/error/info",
+			"/error/type"
+		]
+	},
+	"glue": "glue/zerossl.lua",
+	"name": "zerossl",
+	"parse_tag": "ZeroSslParseError",
+	"title": "ZeroSsl",
+	"unknown_tag": "UnknownZeroSslError"
+}
