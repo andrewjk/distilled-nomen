@@ -19,6 +19,7 @@ import Distilled::Porkbun
 import Distilled::Posthog::AccountRelationshipDefinitions
 import Distilled::Prisma
 import Distilled::Proxmox::Access
+import Distilled::Questrade
 import Distilled::RedisCloud
 import Distilled::Remote
 import Distilled::Render
@@ -295,6 +296,21 @@ pub func test_smoke_proxmox = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://smoke.test/access", first_line(req))
+}
+
+pub func test_smoke_questrade = (ref Tester t) {
+	var c = Questrade()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("access_token", "test_access_token")
+	c.set("api_server", "https://smoke.test")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.get_time(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://smoke.test/v1/time", first_line(req))
 }
 
 pub func test_smoke_rediscloud = (ref Tester t) {
