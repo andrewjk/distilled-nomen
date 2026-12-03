@@ -19,6 +19,7 @@ import Distilled::Gusto
 import Distilled::Hetzner::Actions
 import Distilled::Hostinger
 import Distilled::HuggingFace::Agents
+import Distilled::HydraDB
 
 func last_request = (out string) {
 	if scripted_requests.length == 0 {
@@ -288,4 +289,19 @@ pub func test_smoke_huggingface = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://huggingface.co/api/agent-harnesses", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
+}
+
+pub func test_smoke_hydradb = (ref Tester t) {
+	var c = HydraDB()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key", "test_api_key")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_databases(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.hydradb.com/databases", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
 }
