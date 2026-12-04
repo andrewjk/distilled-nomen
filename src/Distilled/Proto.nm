@@ -367,11 +367,11 @@ pub mv struct ProtoTable {
 			return
 		}
 		if kind == "double" {
-			proto_fixed(ref sb, proto_bits_of_text(v.as_string(), 11, 52), 8)
+			proto_fixed(ref sb, proto_double_bits(v.as_string()), 8)
 			return
 		}
 		if kind == "float" {
-			proto_fixed(ref sb, proto_bits_of_text(v.as_string(), 8, 23), 4)
+			proto_fixed(ref sb, proto_float_bits(v.as_string()), 4)
 			return
 		}
 		if kind == "string" {
@@ -414,9 +414,7 @@ pub mv struct ProtoTable {
 		const m = self.messages.at_or_panic(mi)
 		var r = ProtoReader()
 		r.data = data.to_string()
-		// Values as they arrive: the field each belongs to, and a map entry's key. Helpers
-		// return instead of `continue`: leaving a loop iteration early after moving an mv
-		// local crashes on aarch64 (FOLLOWUP.md).
+		// Values as they arrive: the field each belongs to, and a map entry's key.
 		var owners = List<int>()
 		var keys = List<string>()
 		var values = List<Box<Value>>()
@@ -615,10 +613,10 @@ pub mv struct ProtoTable {
 			return Value.str("\{n}")
 		}
 		if kind == "double" {
-			return proto_float_value(r.fixed(8), 11, 52)
+			return proto_double_value(r.fixed(8))
 		}
 		if kind == "float" {
-			return proto_float_value(r.fixed(4), 8, 23)
+			return proto_float32_value(r.fixed(4))
 		}
 		if kind == "string" {
 			return Value.str(r.bytes())
@@ -826,47 +824,37 @@ func proto_base64_decode = (view string text, out Decoded) {
 	while sb.length() % 4 != 0 {
 		sb.append(61 as char)
 	}
-	const result = Base64.decode(sb.to_string())
-	// Match arms assign plain locals: a struct field assigned in an arm links against a
-	// bogus global (FOLLOWUP.md).
-	var ok = false
-	var text = "".copy()
-	match result {
+	match Base64.decode(sb.to_string()) {
 		case .ok(bytes) {
-			ok = true
-			text = bytes.copy()
+			d.ok = true
+			d.text = bytes.copy()
 		}
 		case .fail(err) {
-			ok = false
+			d.ok = false
 		}
 	}
-	d.ok = ok
-	d.text = mv text
 	return d
 }
 
 // -- floating point ---------------------------------------------------------------------
-// Nomen has no float bit casts, so IEEE 754 bits are composed and read arithmetically.
 
-/** 2 to the power `e`. **/
-func proto_pow2 = (int e, out float) {
+/** 10 to the power `k` (exact for k <= 22). **/
+func proto_pow10 = (int k, out float) {
 	var f = 1.0
 	var i = 0
-	if e >= 0 {
-		while i < e; i += 1 {
-			f = f * 2.0
-		}
-		return f
-	}
-	while i < 0 - e; i += 1 {
-		f = f * 0.5
+	while i < k; i += 1 {
+		f = f * 10.0
 	}
 	return f
 }
 
-/** The number in a JSON number's text. **/
+/**
+ * The number in a JSON number's text. Up to 19 significant digits and a scale within
+ * 10^22 round once (exactly, below 2^53); beyond that the scaling is repeated.
+ **/
 func proto_parse_float = (view string text, out float) {
-	var f = 0.0
+	var mantissa = 0 as uint64
+	var digits = 0
 	var neg = false
 	var i = 0
 	var exp10 = 0
@@ -875,15 +863,27 @@ func proto_parse_float = (view string text, out float) {
 		i = 1
 	}
 	while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
-		const digit = (text.char_code_at_or(i, 0) - 48) as float
-		f = f * 10.0 + digit
+		const digit = (text.char_code_at_or(i, 0) - 48) as uint64
+		if digits < 19 {
+			mantissa = mantissa * 10 + digit
+			if mantissa > 0 {
+				digits += 1
+			}
+		} else {
+			exp10 += 1
+		}
 	}
 	if i < text.length && text.char_code_at_or(i, 0) == 46 {
 		i += 1
 		while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
-			const digit = (text.char_code_at_or(i, 0) - 48) as float
-			f = f * 10.0 + digit
-			exp10 -= 1
+			const digit = (text.char_code_at_or(i, 0) - 48) as uint64
+			if digits < 19 {
+				mantissa = mantissa * 10 + digit
+				if mantissa > 0 {
+					digits += 1
+				}
+				exp10 -= 1
+			}
 		}
 	}
 	if i < text.length && (text.char_code_at_or(i, 0) == 101 || text.char_code_at_or(i, 0) == 69) {
@@ -898,18 +898,31 @@ func proto_parse_float = (view string text, out float) {
 		}
 		var e = 0
 		while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
-			e = e * 10 + (text.char_code_at_or(i, 0) - 48)
+			if e < 100000 {
+				e = e * 10 + (text.char_code_at_or(i, 0) - 48)
+			}
 		}
 		if eneg {
 			e = 0 - e
 		}
 		exp10 += e
 	}
-	while exp10 > 0; exp10 -= 1 {
-		f = f * 10.0
+	var f = mantissa as float
+	while exp10 > 22 {
+		f = f * 1e22
+		exp10 -= 22
 	}
-	while exp10 < 0; exp10 += 1 {
-		f = f / 10.0
+	while exp10 < -22 {
+		f = f / 1e22
+		exp10 += 22
+	}
+	if exp10 > 0 {
+		const scale = proto_pow10(exp10)
+		f = f * scale
+	}
+	if exp10 < 0 {
+		const scale = proto_pow10(0 - exp10)
+		f = f / scale
 	}
 	if neg {
 		f = 0.0 - f
@@ -917,152 +930,137 @@ func proto_parse_float = (view string text, out float) {
 	return f
 }
 
-/** The IEEE 754 bits (`ebits` exponent, `mbits` mantissa) of a JSON number's text. **/
-pub func proto_bits_of_text = (view string text, int ebits, int mbits, out uint64) {
-	const width = (ebits + mbits) as uint64
-	const exp_max = (1 << ebits) - 1
+/** The IEEE 754 binary64 bits of a proto3 JSON double: a number, "NaN" or "[-]Infinity". **/
+pub func proto_double_bits = (view string text, out uint64) {
 	if text == "NaN" {
-		return ((exp_max as uint64) << (mbits as uint64)) | ((1 as uint64) << ((mbits - 1) as uint64))
+		return (0x7ff8 as uint64) << 48
 	}
-	if text == "Infinity" || text == "-Infinity" {
-		var bits = (exp_max as uint64) << (mbits as uint64)
-		if text == "-Infinity" {
-			bits = bits | ((1 as uint64) << width)
-		}
-		return bits
+	if text == "Infinity" {
+		return (0x7ff0 as uint64) << 48
 	}
-	var a = proto_parse_float(text)
-	var sign = 0 as uint64
-	if a < 0.0 {
-		sign = (1 as uint64) << width
-		a = 0.0 - a
+	if text == "-Infinity" {
+		return (0xfff0 as uint64) << 48
 	}
-	if a == 0.0 {
-		return sign
-	}
-	const bias = (1 << (ebits - 1)) - 1
-	var e = 0
-	while a >= 2.0 && e <= bias {
-		a = a / 2.0
-		e += 1
-	}
-	while a < 1.0 && e > 0 - bias {
-		a = a * 2.0
-		e -= 1
-	}
-	const scale = proto_pow2(mbits)
-	var m = ((a - 1.0) * scale + 0.5) as int
-	if m >= (1 << mbits) {
-		m = 0
-		e += 1
-	}
-	const biased = e + bias
-	if biased >= exp_max {
-		return sign | ((exp_max as uint64) << (mbits as uint64))
-	}
-	if biased <= 0 {
-		// Too small for a normal number: zero (subnormals aren't composed).
-		return sign
-	}
-	return sign | ((biased as uint64) << (mbits as uint64)) | (m as uint64)
+	const f = proto_parse_float(text)
+	return f.to_bits()
 }
 
-/** The proto3 JSON of IEEE 754 bits: a number, or "NaN" / "Infinity" / "-Infinity". **/
-pub func proto_float_value = (uint64 bits, int ebits, int mbits, out Value) {
-	const exp_max = (1 << ebits) - 1
-	const bias = (1 << (ebits - 1)) - 1
-	const mant = (bits & (((1 as uint64) << (mbits as uint64)) - 1)) as int
-	const biased = ((bits >> (mbits as uint64)) & (exp_max as uint64)) as int
-	const negative = ((bits >> ((ebits + mbits) as uint64)) & 1) == 1
-	if biased == exp_max {
-		if mant != 0 {
-			return Value.str("NaN")
-		}
-		if negative {
-			return Value.str("-Infinity")
-		}
+/** The IEEE 754 binary32 bits of a proto3 JSON float. **/
+pub func proto_float_bits = (view string text, out uint64) {
+	if text == "NaN" {
+		return 0x7fc00000 as uint64
+	}
+	if text == "Infinity" {
+		return 0x7f800000 as uint64
+	}
+	if text == "-Infinity" {
+		return 0xff800000 as uint64
+	}
+	const f = proto_parse_float(text) as float32
+	return f.to_bits() as uint64
+}
+
+/** The proto3 JSON of a double: a number, or "NaN" / "Infinity" / "-Infinity". **/
+pub func proto_double_value = (uint64 bits, out Value) {
+	const f = float.from_bits(bits)
+	if f != f {
+		return Value.str("NaN")
+	}
+	if f > 1.7976931348623157e308 {
 		return Value.str("Infinity")
 	}
-	// Calls are made before the arithmetic: a float temporary in an expression doesn't
-	// survive a call later in it on aarch64 (FOLLOWUP.md).
-	const top = proto_pow2(mbits)
-	var f = mant as float
-	var e = 1 - bias - mbits
-	if biased > 0 {
-		f = f + top
-		e = biased - bias - mbits
-	}
-	const scale = proto_pow2(e)
-	f = f * scale
-	if negative {
-		f = 0.0 - f
+	if f < -1.7976931348623157e308 {
+		return Value.str("-Infinity")
 	}
 	return Value.number(proto_format_float(f))
 }
 
-/** A float as JSON number text, to 15 significant digits. **/
+/** The proto3 JSON of a float (binary32), as the double it widens to. **/
+pub func proto_float32_value = (uint64 bits, out Value) {
+	const f = float32.from_bits(bits as uint32)
+	return proto_double_value((f as float).to_bits())
+}
+
+func proto_zeros = (int n, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < n; i += 1 {
+		sb.append(48 as char)
+	}
+	return sb.to_string()
+}
+
+/**
+ * A float as JavaScript prints it (proto3 JSON is JSON.stringify's): the shortest digits
+ * that read back exactly, in fixed notation from 1e-7 up to 1e21, else `1.5e+21`.
+ **/
 pub func proto_format_float = (float value, out string) {
 	if value == 0.0 {
-		return "0"
+		return "0".copy()
 	}
-	var a = value
+	// Nomen's text has the same shortest digits: `0.1`, `3.0`, `1e-05`, `-1.5e+20`.
+	const text = value.to_string()
 	var sign = "".copy()
-	if a < 0.0 {
+	var digits = StringBuilder()
+	var point = -1
+	var count = 0
+	var exp10 = 0
+	var i = 0
+	if text.starts_with("-") {
 		sign = "-".copy()
-		a = 0.0 - a
+		i = 1
 	}
-	var e = 0
-	while a >= 10.0 {
-		a = a / 10.0
-		e += 1
-	}
-	while a < 1.0 {
-		a = a * 10.0
-		e -= 1
-	}
-	var scale = 1.0
-	var k = 0
-	while k < 14; k += 1 {
-		scale = scale * 10.0
-	}
-	var n = (a * scale + 0.5) as int
-	if n >= 1000000000000000 {
-		n = n / 10
-		e += 1
-	}
-	var digits = "\{n}"
-	var len = digits.length
-	while len > 1 && digits.char_code_at_or(len - 1, 0) == 48 {
-		len -= 1
-	}
-	digits = digits.substring(0, len)
-	if e >= 0 && e < 21 {
-		if len <= e + 1 {
-			var sb = StringBuilder()
-			sb.append_string_view(digits)
-			var z = len
-			while z < e + 1; z += 1 {
-				sb.append(48 as char)
-			}
-			return sign + sb.to_string()
+	while i < text.length; i += 1 {
+		const c = text.char_code_at_or(i, 0)
+		if c == 46 {
+			point = count
 		}
-		return sign + digits.substring(0, e + 1) + "." + digits.substring(e + 1, len)
-	}
-	if e < 0 && e > -7 {
-		var sb = StringBuilder()
-		sb.append_string_view("0.")
-		var z = 0
-		while z < -1 - e; z += 1 {
-			sb.append(48 as char)
+		if c >= 48 && c <= 57 {
+			digits.append(c as char)
+			count += 1
 		}
-		sb.append_string_view(digits)
-		return sign + sb.to_string()
+		if c == 101 {
+			const tail = text.substring(i + 1, text.length)
+			exp10 = int.parse(tail.replace_all("+", ""))
+			i = text.length
+		}
 	}
-	var mantissa = digits.substring(0, 1)
-	if len > 1 {
-		mantissa = mantissa + "." + digits.substring(1, len)
+	if point < 0 {
+		point = count
 	}
-	return sign + mantissa + "e\{e}"
+	// value = 0.<d> * 10^n, with <d> free of leading and trailing zeros.
+	var d = digits.to_string()
+	var n = point + exp10
+	while d.length > 1 && d.starts_with("0") {
+		d = d.substring(1, d.length)
+		n -= 1
+	}
+	while d.length > 1 && d.ends_with("0") {
+		d = d.substring(0, d.length - 1)
+	}
+	const k = d.length
+	if k <= n && n <= 21 {
+		return sign + d + proto_zeros(n - k)
+	}
+	if 0 < n && n <= 21 {
+		return sign + d.substring(0, n) + "." + d.substring(n, k)
+	}
+	if -6 < n && n <= 0 {
+		return sign + "0." + proto_zeros(0 - n) + d
+	}
+	var mantissa = d.substring(0, 1)
+	if k > 1 {
+		mantissa = mantissa + "." + d.substring(1, k)
+	}
+	var e = "+".copy()
+	if n - 1 < 0 {
+		e = "-".copy()
+	}
+	var magnitude = n - 1
+	if magnitude < 0 {
+		magnitude = 0 - magnitude
+	}
+	return sign + mantissa + "e" + e + "\{magnitude}"
 }
 
 // -- gRPC-Web -----------------------------------------------------------------------------
@@ -1079,20 +1077,11 @@ pub func grpc_http_status = (int code, out int) {
 
 /** Space-separated word `index` of `words`, or `fallback`. **/
 func proto_word = (view string words, int index, view string fallback, out string) {
-	var start = 0
-	var n = 0
-	while start <= words.length {
-		var end = words.index_of_from(" ", start)
-		if end < 0 {
-			end = words.length
-		}
-		if n == index && index >= 0 {
-			return words.substring(start, end)
-		}
-		n += 1
-		start = end + 1
+	const list = words.split(" ")
+	if index < 0 || index >= list.length {
+		return fallback.to_string()
 	}
-	return fallback.to_string()
+	return list.at_or_panic(index).copy()
 }
 
 /** One gRPC message frame: an uncompressed flag, the big-endian length, the bytes. **/

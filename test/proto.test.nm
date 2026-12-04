@@ -50,8 +50,17 @@ pub func test_decode_defaults = (ref Tester t) {
 }
 
 pub func test_floats = (ref Tester t) {
-	const lat = proto_float_value(proto_parse_u64("0") | proto_bits_of_text("37.7749", 11, 52), 11, 52).encode()
+	const lat = proto_double_value(proto_double_bits("37.7749")).encode()
 	t.expect(lat == "37.7749", lat)
+	const tenth = proto_float32_value(proto_float_bits("0.1")).encode()
+	t.expect(tenth == "0.10000000149011612", tenth)
+	t.expect(proto_double_value(proto_double_bits("-Infinity")).encode() == "\"-Infinity\"", "infinity")
+	t.expect(proto_double_value(proto_double_bits("NaN")).encode() == "\"NaN\"", "nan")
+	t.expect(proto_format_float(1.0 / 3.0) == "0.3333333333333333", proto_format_float(1.0 / 3.0))
+	t.expect(proto_format_float(1e21) == "1e+21", proto_format_float(1e21))
+	t.expect(proto_format_float(1.5e-7) == "1.5e-7", proto_format_float(1.5e-7))
+	t.expect(proto_format_float(-2.0) == "-2", proto_format_float(-2.0))
+	t.expect(proto_double_value(proto_double_bits("9007199254740993")).encode() == "9007199254740992", "2^53 + 1 rounds")
 	const bits = hex_of(from_hex("d0d556ec2fe34240"))
 	var st = ProtoStatus()
 	const table = proto_table("{\"messages\":{\"R\":[[6,\"latitude\",\"double\"],[7,\"longitude\",\"double\"]]},\"enums\":{},\"methods\":{}}")
