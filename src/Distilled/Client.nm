@@ -1065,6 +1065,7 @@ pub mv struct Client {
 			}
 		}
 		var req = self.encode(ref op, ref local)!
+		req.timeout_ms = self.timeout_ms
 		if self.config.glue.length > 0 {
 			const unsigned = glue_sign(ref self, ref op, ref req)
 			if unsigned.tag.length > 0 {

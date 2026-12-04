@@ -194,7 +194,7 @@ pub struct SocketTransport {
 		const head = http_request_head(ref req, parts)
 		var wire = "".copy()
 		if parts.secure {
-			var conn = Tls.connect(parts.host, parts.port)
+			var conn = Tls.connect(parts.host, parts.port, req.timeout_ms)
 			if !conn.is_open() {
 				res.failure = http_connect_failure(conn.last_error)
 				return res
@@ -210,8 +210,12 @@ pub struct SocketTransport {
 				}
 			}
 			wire = conn.recv_all()
+			if conn.last_error == 8 {
+				res.failure = "timed out"
+				return res
+			}
 		} else {
-			var conn = Tcp.connect(parts.host, parts.port)
+			var conn = Tcp.connect(parts.host, parts.port, req.timeout_ms)
 			if !conn.is_open() {
 				res.failure = http_connect_failure(conn.last_error)
 				return res
@@ -227,6 +231,10 @@ pub struct SocketTransport {
 				}
 			}
 			wire = conn.recv_all()
+			if conn.last_error == 8 {
+				res.failure = "timed out"
+				return res
+			}
 		}
 		return parse_http_response(wire)
 	}
@@ -238,6 +246,7 @@ func http_connect_failure = (int code, out string) {
 		case 2 -> "socket creation failed"
 		case 3 -> "connect failed"
 		case 7 -> "TLS handshake or certificate failed"
+		case 8 -> "timed out"
 		case _ -> "connection failed"
 	}
 }
