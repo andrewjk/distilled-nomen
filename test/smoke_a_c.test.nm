@@ -9,6 +9,7 @@ import Distilled::ApacheSuperset
 import Distilled::Archil
 import Distilled::Argocd
 import Distilled::Auth0
+import Distilled::Azure::Adhybridhealthservice
 import Distilled::Boat
 import Distilled::Celld::Node
 import Distilled::Chronosphere
@@ -133,6 +134,21 @@ pub func test_smoke_auth0 = (ref Tester t) {
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://smoke/api/v2/logs", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
+}
+
+pub func test_smoke_azure = (ref Tester t) {
+	var c = AzureAdhybridhealthservice()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("bearer_token", "test_bearer_token")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_services(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://management.azure.com/providers/Microsoft.ADHybridHealthService/services?api-version=2014-01-01", first_line(req))
+	t.expect(req.contains("authorization: Bearer test_bearer_token\n"), "auth")
 }
 
 pub func test_smoke_boat = (ref Tester t) {
