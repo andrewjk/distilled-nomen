@@ -325,8 +325,10 @@ pub mv struct Client {
 	pub mv env = MapEnv()
 	/** Whether options fall back to the process environment at all. **/
 	pub var read_process_env = true
-	mv process_env = ProcessEnv()
+	var process_env = ProcessEnv()
 	pub var retry = RetryPolicy()
+	/** The most time one request may take, in milliseconds (0: no limit). **/
+	pub var timeout_ms = 0
 	/** The User-Agent; empty means the provider's (`user_agent_option`), else the runtime's. **/
 	pub mv user_agent = ""
 	mv rng = Random()
