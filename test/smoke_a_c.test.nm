@@ -3,6 +3,7 @@
 import System
 import System::Test
 import Distilled
+import Distilled::AWS::AbuseSignal
 import Distilled::Adyen
 import Distilled::Anthropic::BetaAgents
 import Distilled::ApacheSuperset
@@ -43,6 +44,19 @@ func outcome = (Value ! CallError r, out string) {
 			case .failed(info) -> info.tag + " \{info.status}: " + info.message
 		}
 	}
+}
+
+pub func test_smoke_aws = (ref Tester t) {
+	var c = AWSAbuseSignal()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_abuse_report_statuses(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://amazonaws.com/v1/abusestatuses", first_line(req))
 }
 
 pub func test_smoke_adyen = (ref Tester t) {
