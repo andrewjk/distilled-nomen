@@ -64,7 +64,7 @@ pub func test_smoke_netbird = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET https://api.netbird.io/api/peers", first_line(req))
-	t.expect(req.contains("authorization: test_api_token\n"), "auth")
+	t.expect(req.contains("authorization: Token test_api_token\n"), "auth")
 }
 
 pub func test_smoke_notion = (ref Tester t) {
@@ -295,7 +295,7 @@ pub func test_smoke_proxmox = (ref Tester t) {
 	const got = outcome(c.get_access(ref input))
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
-	t.expect(first_line(req) == "GET https://smoke.test/access", first_line(req))
+	t.expect(first_line(req) == "GET https://smoke.test/api2/json/access", first_line(req))
 }
 
 pub func test_smoke_questrade = (ref Tester t) {

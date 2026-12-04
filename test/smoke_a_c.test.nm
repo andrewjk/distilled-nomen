@@ -17,6 +17,7 @@ import Distilled::Chronosphere
 import Distilled::Clerk::Clerk
 import Distilled::ClickHouseCloud::ApiKeys
 import Distilled::Cloudflare::AbuseReports
+import Distilled::Coinbase
 import Distilled::Convex::Deployment
 import Distilled::Coolify
 import Distilled::Customerio
@@ -51,12 +52,14 @@ pub func test_smoke_aws = (ref Tester t) {
 	c.client.read_process_env = false
 	c.client.retry = RetryPolicy.none()
 	c.client.scripted = true
+	c.set("access_key_id", "AKIDEXAMPLE")
+	c.set("secret_access_key", "test_secret_access_key")
 	c.client.script.reply(200, "{\"ok\":true}")
 	var input = Value.object()
 	const got = outcome(c.list_abuse_report_statuses(ref input))
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
-	t.expect(first_line(req) == "GET https://amazonaws.com/v1/abusestatuses", first_line(req))
+	t.expect(first_line(req) == "GET https://abuse.us-east-1.amazonaws.com/v1/abusestatuses", first_line(req))
 }
 
 pub func test_smoke_adyen = (ref Tester t) {
@@ -261,6 +264,21 @@ pub func test_smoke_cloudflare = (ref Tester t) {
 	t.expect(first_line(req) == "GET https://api.cloudflare.com/client/v4/accounts/l1/abuse-reports", first_line(req))
 }
 
+pub func test_smoke_coinbase = (ref Tester t) {
+	var c = Coinbase()
+	c.client.read_process_env = false
+	c.client.retry = RetryPolicy.none()
+	c.client.scripted = true
+	c.set("api_key_id", "test_api_key_id")
+	c.set("api_key_secret", "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIKKbTFnZmondyo+ZyHkyqv5V9DyCC38UGm7WSnRnVU8woAoGCCqGSM49\nAwEHoUQDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqBF2rN54lb+gHVKliGkqGNJGlp\nh9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\n-----END EC PRIVATE KEY-----\n")
+	c.client.script.reply(200, "{\"ok\":true}")
+	var input = Value.object()
+	const got = outcome(c.list_foundation_accounts(ref input))
+	t.expect(got == "{\"ok\":true}", got)
+	const req = last_request()
+	t.expect(first_line(req) == "GET https://api.cdp.coinbase.com/platform/v2/accounts", first_line(req))
+}
+
 pub func test_smoke_convex = (ref Tester t) {
 	var c = ConvexDeployment()
 	c.client.read_process_env = false
@@ -274,7 +292,7 @@ pub func test_smoke_convex = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET smoke/api/v1/integrations", first_line(req))
-	t.expect(req.contains("authorization: test_access_token\n"), "auth")
+	t.expect(req.contains("authorization: Convex test_access_token\n"), "auth")
 }
 
 pub func test_smoke_coolify = (ref Tester t) {

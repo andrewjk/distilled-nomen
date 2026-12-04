@@ -51,7 +51,7 @@ pub func main = (Init init) {
 
 ## Providers
 
-106 providers, 95,996 operations.
+107 providers, 96,190 operations.
 
 | Provider | Namespace | Operations |
 | --- | --- | --- |
@@ -71,6 +71,7 @@ pub func main = (Init init) {
 | Clerk | [`Distilled::Clerk::*`, 2 services](src/Distilled/Clerk/README.md) | 324 |
 | ClickHouseCloud | [`Distilled::ClickHouseCloud::*`, 16 services](src/Distilled/ClickHouseCloud/README.md) | 197 |
 | Cloudflare | [`Distilled::Cloudflare::*`, 130 services](src/Distilled/Cloudflare/README.md) | 3,147 |
+| Coinbase | [`Distilled::Coinbase`](src/Distilled/Coinbase/README.md) | 194 |
 | Coinflow | [`Distilled::Coinflow::*`, 18 services](src/Distilled/Coinflow/README.md) | 212 |
 | Convex | [`Distilled::Convex::*`, 3 services](src/Distilled/Convex/README.md) | 81 |
 | Coolify | [`Distilled::Coolify`](src/Distilled/Coolify/README.md) | 330 |
@@ -162,8 +163,8 @@ pub func main = (Init init) {
 | Zendesk | [`Distilled::Zendesk`](src/Distilled/Zendesk/README.md) | 680 |
 | ZeroSsl | [`Distilled::ZeroSsl`](src/Distilled/ZeroSsl/README.md) | 11 |
 
-Coinbase is not generated: its CDP keys sign JWTs with ES256 or Ed25519, which Nomen's
-`System::Crypto` does not have yet.
+Coinbase signs its JWTs with EC (ES256) API keys only: Distilled also takes Ed25519
+(EdDSA) keys, which Nomen's `System::Crypto` does not have yet.
 
 ## Development
 

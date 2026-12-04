@@ -1,5 +1,6 @@
 import System
 import System::Crypto
+import System::Text
 
 // Provider glue: what a Distilled package hand-writes beyond its spec (credentials.ts,
 // protocol.ts), ported from distilled-lua's providers/glue/*.lua. A provider spec names
@@ -768,6 +769,13 @@ pub func glue_classify = (ref Client c, ref FailureInfo info, out ApiError?) {
 		}
 		return e.deep_copy()
 	}
+	if glue == "coinbase" {
+		const e = coinbase_classify(ref info)
+		if e.tag.length == 0 {
+			return null
+		}
+		return e.deep_copy()
+	}
 	return null
 }
 
@@ -1306,6 +1314,9 @@ pub func glue_sign = (ref Client c, ref Operation op, ref HttpRequest req, out A
 	}
 	if c.config.glue == "aws" {
 		return aws_sign(ref c, ref op, ref req)
+	}
+	if c.config.glue == "coinbase" {
+		return coinbase_sign(ref c, ref req)
 	}
 	return ApiError()
 }
@@ -1903,4 +1914,275 @@ func aws_xml_response = (ref Client c, ref Operation op, ref HttpResponse res) {
 	}
 	res.body = obj.encode()
 	res.headers.put("Content-Type", "application/json")
+}
+
+// ---------------------------------------------------------------------------------------
+// Coinbase CDP (packages/coinbase/src/protocol.ts, signing.ts, errors.ts)
+// ---------------------------------------------------------------------------------------
+
+// Every request carries `Authorization: Bearer <JWT>`, minted per request and signed
+// ES256 with the API key secret (an EC PEM private key):
+//   header  {"alg":"ES256","kid":<key id>,"typ":"JWT","nonce":<32 hex>}
+//   claims  {"sub":<key id>,"iss":"cdp","aud":["cdp_service"],"nbf":now,"exp":now+120,
+//            "uri":"<METHOD> <host><path>"}   (the filled-in path, no query string)
+// Distilled also takes a base64 Ed25519 secret (EdDSA); Nomen has no Ed25519, so such a
+// secret is a configuration error here.
+func coinbase_sign = (ref Client c, ref HttpRequest req, out ApiError) {
+	const secret = c.get("api_key_secret") ?? "".copy()
+	if secret.length == 0 {
+		return config_error("api_key_secret", "CDP_API_KEY_SECRET environment variable is required")
+	}
+	const id = c.get("api_key_id") ?? "".copy()
+	if id.length == 0 {
+		return config_error("api_key_id", "CDP_API_KEY_ID (or CDP_API_KEY_NAME) environment variable is required")
+	}
+	const uri = coinbase_uri(req.url)
+	if uri.length == 0 {
+		const base = c.get("base_url") ?? req.url.copy()
+		return config_error("base_url", "Coinbase apiBaseUrl must be an absolute URL such as https://api.cdp.coinbase.com/platform; got " + json_quote(base))
+	}
+	if !secret.contains("-----BEGIN") {
+		if coinbase_is_ed25519(secret) {
+			return config_error("api_key_secret", "The CDP API Key Secret is an Ed25519 key (EdDSA), which distilled-nomen cannot sign with yet: use an EC (ES256) key")
+		}
+		return config_error("api_key_secret", "Unsupported CDP API Key Secret format. Expected EC PEM or Ed25519 base64.")
+	}
+	var now = c.glue_state.get_int("clock_s") ?? 0
+	if now <= 0 {
+		now = Time.now_unix() as int
+	}
+	const nonce = coinbase_hex64(c.rng.next()) + coinbase_hex64(c.rng.next())
+	const header = "{\"alg\":\"ES256\",\"kid\":" + json_quote(id) + ",\"typ\":\"JWT\",\"nonce\":\"" + nonce + "\"}"
+	const claims = "{\"sub\":" + json_quote(id) + ",\"iss\":\"cdp\",\"aud\":[\"cdp_service\"],\"nbf\":\{now},\"exp\":\{now + 120},\"uri\":"
+		+ json_quote(req.method + " " + uri) + "}"
+	const input = base64url(header) + "." + base64url(claims)
+	match EcdsaP256.sign(secret, input) {
+		case .ok(signature) {
+			req.headers.put("Authorization", "Bearer " + input + "." + base64url(signature))
+		}
+		case .fail(e) {
+			if e == CryptoError.invalid_key {
+				return config_error("api_key_secret", "The CDP API Key Secret is not a valid EC PEM private key")
+			}
+			return config_error("api_key_secret", "The CDP API Key Secret cannot sign a ES256 JWT")
+		}
+	}
+	return ApiError()
+}
+
+// Base64url, unpadded.
+pub func base64url = (view string bytes, out string) {
+	var t = replace_all(replace_all(Base64.encode(bytes), "+", "-"), "/", "_")
+	while t.ends_with("=") {
+		t = t.substring(0, t.length - 1)
+	}
+	return t
+}
+
+// The 16 lowercase hex digits of `v`.
+func coinbase_hex64 = (uint64 v, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < 16; i += 1 {
+		const shift = ((15 - i) * 4) as uint64
+		const d = ((v >> shift) & 15) as int
+		sb.append(glue_hex_digit(d))
+	}
+	return sb.to_string()
+}
+
+// `new URL(url).host + pathname`: lowercase host, default port dropped, no query; "" when
+// the URL is not absolute.
+pub func coinbase_uri = (view string url, out string) {
+	const parts = parse_url(url)
+	if !parts.ok || parts.host.length == 0 {
+		return "".copy()
+	}
+	var host = parts.host.to_lowercase()
+	if (parts.secure && parts.port != 443) || (!parts.secure && parts.port != 80) {
+		host = host + ":\{parts.port}"
+	}
+	var path = parts.target.copy()
+	const q = path.index_of("?")
+	if q >= 0 {
+		path = path.substring(0, q)
+	}
+	return host + path
+}
+
+// Whether `secret` is base64 for 64 bytes (an Ed25519 seed and public key).
+func coinbase_is_ed25519 = (view string secret, out bool) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < secret.length; i += 1 {
+		const c = secret.char_code_at_or(i, 0)
+		if c == 45 {
+			sb.append('+')
+		}
+		if c == 95 {
+			sb.append('/')
+		}
+		const alnum = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+		if alnum || c == 43 || c == 47 {
+			sb.append(c as char)
+		}
+	}
+	while sb.length() % 4 != 0 {
+		sb.append('=')
+	}
+	var n = -1
+	match Base64.decode(sb.to_string()) {
+		case .ok(bytes) {
+			n = bytes.length
+		}
+		case .fail(err) {
+			n = -1
+		}
+	}
+	return n == 64
+}
+
+// matchError: by errorType (the Coinbase types, then the standard ones), then by status
+// (the status map, 402 PaymentRequired, unmapped 5xx InternalServerError); an empty tag
+// leaves the unknown error. The envelope is { errorType, errorMessage, correlationId?,
+// errorLink? }; without it the message is the start of the raw body.
+func coinbase_classify = (ref FailureInfo info, out ApiError) {
+	const b = info.body.deep_copy()
+	var envelope = b.is_object() && b.kind_of("errorType") == JsonKind.string
+		&& b.kind_of("errorMessage") == JsonKind.string
+	if envelope && b.has("correlationId") && b.kind_of("correlationId") != JsonKind.string {
+		envelope = false
+	}
+	if envelope && b.has("errorLink") && b.kind_of("errorLink") != JsonKind.string {
+		envelope = false
+	}
+	info.code = "".copy()
+	if envelope {
+		info.code = b.text_of("errorType")
+		info.message = b.text_of("errorMessage")
+		const typed = coinbase_typed_error(info.code)
+		if typed.tag.length > 0 {
+			return typed
+		}
+		const standard = coinbase_standard_error(info.code)
+		if standard.length > 0 {
+			return builtin_by_tag(standard)
+		}
+	}
+	if !envelope {
+		if b.is_string() {
+			info.message = coinbase_head(b.as_string())
+		}
+		if !b.is_string() {
+			info.message = coinbase_head(b.encode())
+		}
+	}
+	const mapped = status_error(info.status)
+	if mapped.tag.length > 0 {
+		return mapped
+	}
+	if info.status == 402 {
+		return builtin_error("PaymentRequired", BAD_REQUEST_ERROR, false, false)
+	}
+	if info.status >= 500 {
+		return builtin_error("InternalServerError", SERVER_ERROR, true, false)
+	}
+	return ApiError()
+}
+
+// The first 200 characters (code points) of `text`.
+func coinbase_head = (view string text, out string) {
+	var n = 0
+	var i = 0
+	while i < text.length && n < 200 {
+		const b = text.char_code_at_or(i, 0) & 255
+		n += 1
+		var step = 1
+		if b >= 192 {
+			step = 2
+		}
+		if b >= 224 {
+			step = 3
+		}
+		if b >= 240 {
+			step = 4
+		}
+		i += step
+	}
+	if i > text.length {
+		i = text.length
+	}
+	return text.substring(0, i)
+}
+
+// The standard errorTypes, as the core classes they map to (STANDARD_ERROR_TYPE_MAP).
+func coinbase_standard_error = (view string t, out string) {
+	return match t.to_string() {
+		case "bad_gateway" -> "BadGateway".copy()
+		case "forbidden" -> "Forbidden".copy()
+		case "internal_server_error" -> "InternalServerError".copy()
+		case "invalid_request" -> "BadRequest".copy()
+		case "not_found" -> "NotFound".copy()
+		case "rate_limit_exceeded" -> "TooManyRequests".copy()
+		case "service_unavailable" -> "ServiceUnavailable".copy()
+		case "unauthorized" -> "Unauthorized".copy()
+		case _ -> "".copy()
+	}
+}
+
+// Coinbase's own errorTypes (ERROR_TYPE_MAP); an empty tag for any other.
+func coinbase_typed_error = (view string t, out ApiError) {
+	const bad = BAD_REQUEST_ERROR
+	return match t.to_string() {
+		case "already_exists" -> builtin_error("AlreadyExists", ALREADY_EXISTS_ERROR, false, false)
+		case "idempotency_error" -> builtin_error("IdempotencyError", CONFLICT_ERROR, false, false)
+		case "policy_in_use" -> builtin_error("PolicyInUse", CONFLICT_ERROR, false, false)
+		case "faucet_limit_exceeded" -> builtin_error("FaucetLimitExceeded", QUOTA_ERROR, false, false)
+		case "account_limit_exceeded" -> builtin_error("AccountLimitExceeded", QUOTA_ERROR, false, false)
+		case "guest_transaction_limit" -> builtin_error("GuestTransactionLimit", QUOTA_ERROR, false, false)
+		case "guest_transaction_count" -> builtin_error("GuestTransactionCount", QUOTA_ERROR, false, false)
+		case "payment_method_required", "payment_required" -> builtin_error("PaymentRequired", bad, false, false)
+		case "settlement_failed" -> builtin_error("SettlementFailed", SERVER_ERROR, false, false)
+		case "invalid_signature" -> builtin_error("InvalidSignature", bad, false, false)
+		case "invalid_sql_query" -> builtin_error("InvalidSqlQuery", bad, false, false)
+		case "malformed_transaction" -> builtin_error("MalformedTransaction", bad, false, false)
+		case "network_not_tradable" -> builtin_error("NetworkNotTradable", bad, false, false)
+		case "timed_out" -> builtin_error("TimedOut", TIMEOUT_ERROR, true, false)
+		case "client_closed_request" -> builtin_error("ClientClosedRequest", ABORTED_ERROR, false, false)
+		case "request_canceled" -> builtin_error("RequestCanceled", ABORTED_ERROR, false, false)
+		case "policy_violation" -> builtin_error("PolicyViolation", bad, false, false)
+		case "insufficient_balance" -> builtin_error("InsufficientBalance", bad, false, false)
+		case "account_not_ready" -> builtin_error("AccountNotReady", RETRYABLE_ERROR, true, false)
+		case "mfa_required" -> builtin_error("MfaRequired", AUTH_ERROR, false, false)
+		case "mfa_already_enrolled" -> builtin_error("MfaAlreadyEnrolled", CONFLICT_ERROR, false, false)
+		case "mfa_invalid_code" -> builtin_error("MfaInvalidCode", AUTH_ERROR, false, false)
+		case "mfa_flow_expired" -> builtin_error("MfaFlowExpired", AUTH_ERROR, false, false)
+		case "mfa_not_enrolled" -> builtin_error("MfaNotEnrolled", bad, false, false)
+		case "guest_permission_denied" -> builtin_error("GuestPermissionDenied", AUTH_ERROR, false, false)
+		case "guest_region_forbidden" -> builtin_error("GuestRegionForbidden", AUTH_ERROR, false, false)
+		case "phone_number_verification_expired" -> builtin_error("PhoneNumberVerificationExpired", bad, false, false)
+		case "document_verification_failed" -> builtin_error("DocumentVerificationFailed", bad, false, false)
+		case "recipient_allowlist_violation" -> builtin_error("RecipientAllowlistViolation", bad, false, false)
+		case "recipient_allowlist_pending" -> builtin_error("RecipientAllowlistPending", bad, false, false)
+		case "travel_rules_recipient_violation" -> builtin_error("TravelRulesRecipientViolation", bad, false, false)
+		case "travel_rules_field_missing" -> builtin_error("TravelRulesFieldMissing", bad, false, false)
+		case "source_account_invalid" -> builtin_error("SourceAccountInvalid", bad, false, false)
+		case "target_account_invalid" -> builtin_error("TargetAccountInvalid", bad, false, false)
+		case "source_account_not_found" -> builtin_error("SourceAccountNotFound", NOT_FOUND_ERROR, false, false)
+		case "target_account_not_found" -> builtin_error("TargetAccountNotFound", NOT_FOUND_ERROR, false, false)
+		case "source_asset_not_supported" -> builtin_error("SourceAssetNotSupported", bad, false, false)
+		case "target_asset_not_supported" -> builtin_error("TargetAssetNotSupported", bad, false, false)
+		case "transfer_asset_not_supported" -> builtin_error("TransferAssetNotSupported", bad, false, false)
+		case "asset_mismatch" -> builtin_error("AssetMismatch", bad, false, false)
+		case "target_email_invalid" -> builtin_error("TargetEmailInvalid", bad, false, false)
+		case "target_onchain_address_invalid" -> builtin_error("TargetOnchainAddressInvalid", bad, false, false)
+		case "transfer_amount_invalid" -> builtin_error("TransferAmountInvalid", bad, false, false)
+		case "metadata_too_many_entries" -> builtin_error("MetadataTooManyEntries", bad, false, false)
+		case "metadata_key_too_long" -> builtin_error("MetadataKeyTooLong", bad, false, false)
+		case "metadata_value_too_long" -> builtin_error("MetadataValueTooLong", bad, false, false)
+		case "order_quote_expired" -> builtin_error("OrderQuoteExpired", bad, false, false)
+		case "order_already_filled" -> builtin_error("OrderAlreadyFilled", CONFLICT_ERROR, false, false)
+		case "order_already_canceled" -> builtin_error("OrderAlreadyCanceled", CONFLICT_ERROR, false, false)
+		case _ -> ApiError()
+	}
 }

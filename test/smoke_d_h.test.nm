@@ -91,7 +91,7 @@ pub func test_smoke_digitalocean = (ref Tester t) {
 	const got = outcome(c.list_gateway_tools(ref input))
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
-	t.expect(first_line(req) == "GET https://api.digitalocean.com/tools", first_line(req))
+	t.expect(first_line(req) == "GET https://actions.do-ai.run/tools", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_api_key\n"), "auth")
 }
 
@@ -151,7 +151,7 @@ pub func test_smoke_elasticsearch = (ref Tester t) {
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
 	t.expect(first_line(req) == "GET http://localhost:9200/", first_line(req))
-	t.expect(req.contains("authorization: test_api_key\n"), "auth")
+	t.expect(req.contains("authorization: ApiKey test_api_key\n"), "auth")
 }
 
 pub func test_smoke_entire = (ref Tester t) {
@@ -211,8 +211,8 @@ pub func test_smoke_forgejo = (ref Tester t) {
 	const got = outcome(c.activitypub_instance_actor(ref input))
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
-	t.expect(first_line(req) == "GET https://smoke.test/activitypub/actor", first_line(req))
-	t.expect(req.contains("authorization: test_token\n"), "auth")
+	t.expect(first_line(req) == "GET https://smoke.test/api/v1/activitypub/actor", first_line(req))
+	t.expect(req.contains("authorization: token test_token\n"), "auth")
 }
 
 pub func test_smoke_grafana = (ref Tester t) {
@@ -227,7 +227,7 @@ pub func test_smoke_grafana = (ref Tester t) {
 	const got = outcome(c.get_current_org(ref input))
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
-	t.expect(first_line(req) == "GET http://localhost:3000/org", first_line(req))
+	t.expect(first_line(req) == "GET http://localhost:3000/api/org", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
 

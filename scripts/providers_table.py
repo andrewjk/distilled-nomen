@@ -33,8 +33,8 @@ section = (
     "## Providers\n\n"
     f"{len(rows)} providers, {total:,} operations.\n\n"
     f"{table}\n\n"
-    "Coinbase is not generated: its CDP keys sign JWTs with ES256 or Ed25519, which Nomen's\n"
-    "`System::Crypto` does not have yet.\n\n"
+    "Coinbase signs its JWTs with EC (ES256) API keys only: Distilled also takes Ed25519\n"
+    "(EdDSA) keys, which Nomen's `System::Crypto` does not have yet.\n\n"
 )
 readme.write_text(text[:start] + section + text[end:])
 print(f"{len(rows)} providers, {total} operations")

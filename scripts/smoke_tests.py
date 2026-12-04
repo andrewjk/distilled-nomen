@@ -66,6 +66,31 @@ def pick_operation(text):
     return best
 
 
+# Options a provider's glue needs before it will sign a request (keys are throwaway).
+GLUE_VALUES = {
+    "AWS": {"access_key_id": "AKIDEXAMPLE", "secret_access_key": "test_secret_access_key"},
+    "S3": {"access_key_id": "AKIDEXAMPLE", "secret_access_key": "test_secret_access_key"},
+    "Coinbase": {
+        "api_key_id": "test_api_key_id",
+        # `openssl ecparam -genkey -name prime256v1`, as the glue test's key.
+        "api_key_secret": "-----BEGIN EC PRIVATE KEY-----\\nMHcCAQEEIKKbTFnZmondyo+ZyHkyqv5V9DyCC38UGm7WSnRnVU8woAoGCCqGSM49\\nAwEHoUQDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqBF2rN54lb+gHVKliGkqGNJGlp\\nh9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\\n-----END EC PRIVATE KEY-----\\n",
+    },
+}
+
+
+# The URL a provider's glue or an operation's own server sends to, where the spec's base
+# URL doesn't say (regional AWS hosts, base paths a glue hook adds, per-operation servers).
+EXPECTED_URL = {
+    "AWS": "https://abuse.us-east-1.amazonaws.com/v1/abusestatuses",
+    "DigitalOcean": "https://actions.do-ai.run/tools",
+    "Forgejo": "https://smoke.test/api/v1/activitypub/actor",
+    "Grafana": "http://localhost:3000/api/org",
+    "Proxmox": "https://smoke.test/api2/json/access",
+    "Iceberg": "https://smoke.test/v1/config",
+    "S3": "https://s3.us-east-1.amazonaws.com/l1",
+}
+
+
 def test_for(provider, path):
     text = path.read_text()
     struct = STRUCT.search(text).group(1)
@@ -78,7 +103,7 @@ def test_for(provider, path):
         return None, f"{provider}: no simple GET operation"
     _, method, uri, labels = picked
 
-    values = {}
+    values = dict(GLUE_VALUES.get(provider, {}))
     for name, default, env, required, secret in options:
         if required == "true":
             values[name] = f"test_{name}"
@@ -119,7 +144,7 @@ def test_for(provider, path):
         path_part = path_part.replace("{" + wire + "}", f"l{i + 1}")
     if not path_part.startswith("/"):
         path_part = "/" + path_part
-    url = base + path_part
+    url = EXPECTED_URL.get(provider, base + path_part)
 
     auth_line = None
     if auth in ("bearer", "header"):
@@ -129,7 +154,8 @@ def test_for(provider, path):
             auth_line = f"authorization: Bearer {values[option]}"
         else:
             header = config_value(text, "auth_header").lower()
-            auth_line = f"{header}: {values[option]}"
+            prefix = config_value(text, "auth_prefix") or ""
+            auth_line = f"{header}: {prefix}{values[option]}"
     elif auth == "basic":
         user = config_value(text, "auth_user_option")
         password = config_value(text, "auth_password_option")

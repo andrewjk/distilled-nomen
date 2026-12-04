@@ -53,7 +53,7 @@ pub func test_smoke_iceberg = (ref Tester t) {
 	const got = outcome(c.get_config(ref input))
 	t.expect(got == "{\"ok\":true}", got)
 	const req = last_request()
-	t.expect(first_line(req) == "GET https://smoke.test/config", first_line(req))
+	t.expect(first_line(req) == "GET https://smoke.test/v1/config", first_line(req))
 	t.expect(req.contains("authorization: Bearer test_token\n"), "auth")
 }
 

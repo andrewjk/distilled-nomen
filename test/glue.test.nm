@@ -1,6 +1,8 @@
 import Distilled
 import System
+import System::Crypto
 import System::Test
+import System::Text
 
 func glued = (view string glue, out Client) {
 	var c = glued_base(glue, "https://api.example.com")
@@ -568,4 +570,91 @@ pub func test_aws_rest_xml = (ref Tester t) {
 	t.expect(missing == "NoSuchKey 404: The specified key does not exist.", missing)
 	const bare = call_text(ref c, mv head, ref input)
 	t.expect(bare.starts_with("NotFound 404"), bare)
+}
+
+// A throwaway P-256 key pair (`openssl ecparam -genkey -name prime256v1`).
+func ec_private_pem = (out string) {
+	return "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIKKbTFnZmondyo+ZyHkyqv5V9DyCC38UGm7WSnRnVU8woAoGCCqGSM49\nAwEHoUQDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqBF2rN54lb+gHVKliGkqGNJGlp\nh9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\n-----END EC PRIVATE KEY-----\n".copy()
+}
+
+func ec_public_pem = (out string) {
+	return "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqB\nF2rN54lb+gHVKliGkqGNJGlph9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\n-----END PUBLIC KEY-----\n".copy()
+}
+
+func base64url_decode = (view string text, out string) {
+	const plus = text.replace_all("-", "+")
+	var t = plus.replace_all("_", "/")
+	while t.length % 4 != 0 {
+		t = t + "="
+	}
+	return match Base64.decode(t) {
+		case .ok(bytes) -> bytes.copy()
+		case .fail(e) -> "".copy()
+	}
+}
+
+func header_of = (view string request, view string name, out string) {
+	const lines = request.split("\n")
+	var i = 0
+	while i < lines.length; i += 1 {
+		const line = lines.at_or_panic(i).copy()
+		if line.starts_with(name + ": ") {
+			return line.substring(name.length + 2, line.length)
+		}
+	}
+	return "".copy()
+}
+
+pub func test_coinbase_jwt = (ref Tester t) {
+	var c = glued_base("coinbase", "https://api.cdp.coinbase.com/platform")
+	c.config.option("api_key_id", "", "", false, false)
+	c.config.option("api_key_secret", "", "", false, true)
+	c.set("api_key_id", "key-1")
+	c.set("api_key_secret", ec_private_pem())
+	c.glue_state.set("clock_s", Value.int(1700000000))
+	c.script.reply(200, "{\"accounts\":[]}")
+	var input = Value.object()
+	t.expect(call_text(ref c, Operation("ListEvmAccounts", "GET", "/v2/evm/accounts"), ref input) == "{\"accounts\":[]}", "call")
+	const auth = header_of(last_request(), "authorization")
+	t.expect(auth.starts_with("Bearer "), auth)
+	const token = auth.substring(7, auth.length)
+	const parts = token.split(".")
+	t.expect(parts.length == 3, "three parts")
+	const header = base64url_decode(parts.at_or_panic(0))
+	t.expect(header.starts_with("{\"alg\":\"ES256\",\"kid\":\"key-1\",\"typ\":\"JWT\",\"nonce\":\""), header)
+	t.expect(header.length == 84, "nonce of 32 hex digits: " + header)
+	const claims = base64url_decode(parts.at_or_panic(1))
+	const want = "{\"sub\":\"key-1\",\"iss\":\"cdp\",\"aud\":[\"cdp_service\"],\"nbf\":1700000000,\"exp\":1700000120,\"uri\":\"GET api.cdp.coinbase.com/platform/v2/evm/accounts\"}"
+	t.expect(claims == want, claims)
+	const signature = base64url_decode(parts.at_or_panic(2))
+	const signed = parts.at_or_panic(0) + "." + parts.at_or_panic(1)
+	t.expect(signature.length == 64, "raw r || s")
+	t.expect(EcdsaP256.verify(ec_public_pem(), signed, signature), "verifies")
+
+	c.set("api_key_secret", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")
+	t.expect(call_text(ref c, Operation("ListEvmAccounts", "GET", "/v2/evm/accounts"), ref input).contains("Ed25519"), "Ed25519 secret")
+	c.set("api_key_secret", "not a key")
+	t.expect(call_text(ref c, Operation("ListEvmAccounts", "GET", "/v2/evm/accounts"), ref input).contains("Unsupported CDP API Key Secret format"), "bad secret")
+}
+
+pub func test_coinbase_errors = (ref Tester t) {
+	var c = glued_base("coinbase", "https://api.cdp.coinbase.com/platform")
+	c.config.option("api_key_id", "", "", false, false)
+	c.config.option("api_key_secret", "", "", false, true)
+	c.set("api_key_id", "key-1")
+	c.set("api_key_secret", ec_private_pem())
+	c.script.reply(409, "{\"errorType\":\"already_exists\",\"errorMessage\":\"exists\",\"correlationId\":\"c1\"}")
+	c.script.reply(404, "{\"errorType\":\"not_found\",\"errorMessage\":\"nope\"}")
+	c.script.reply(402, "{}")
+	c.script.reply(418, "teapot")
+	c.script.reply(400, "{\"errorType\":\"invalid_request\",\"errorMessage\":\"bad\",\"errorLink\":5}")
+	c.script.reply(507, "")
+	var input = Value.object()
+	const op = Operation("ListEvmAccounts", "GET", "/v2/evm/accounts")
+	t.expect(call_text(ref c, op.deep_copy(), ref input) == "AlreadyExists 409: exists", "typed")
+	t.expect(call_text(ref c, op.deep_copy(), ref input) == "NotFound 404: nope", "standard")
+	t.expect(call_text(ref c, op.deep_copy(), ref input) == "PaymentRequired 402: {}", "402")
+	t.expect(call_text(ref c, op.deep_copy(), ref input) == "UnknownTestError 418: teapot", "unknown")
+	t.expect(call_text(ref c, op.deep_copy(), ref input) == "BadRequest 400: {\"errorType\":\"invalid_request\",\"errorMessage\":\"bad\",\"errorLink\":5}", "not the envelope")
+	t.expect(call_text(ref c, op.deep_copy(), ref input).starts_with("InternalServerError 507"), "5xx")
 }
