@@ -180,232 +180,63 @@ pub func parse_url = (view string url, out UrlParts) {
 }
 
 /**
- * HTTP/1.1 over a fresh connection per request (System's Tcp, or Tls for `https://`),
- * with `Connection: close`. Reads the whole response, then decodes a chunked body.
+ * HTTP/1.1 through System's `Http`: a fresh connection per request (Tls for `https://`),
+ * `Connection: close`, the whole response read, a chunked body decoded. Http also sends
+ * `Content-Type: application/x-www-form-urlencoded` on a POST, PUT or PATCH that has no
+ * Content-Type of its own.
  **/
 pub struct SocketTransport {
 	pub func send = (ref self, ref HttpRequest req, out HttpResponse) {
 		var res = HttpResponse()
-		const parts = parse_url(req.url)
-		if !parts.ok {
-			res.failure = "invalid URL"
-			return res
-		}
-		const head = http_request_head(ref req, parts)
-		var wire = "".copy()
-		if parts.secure {
-			var conn = Tls.connect(parts.host, parts.port, req.timeout_ms)
-			if !conn.is_open() {
-				res.failure = http_connect_failure(conn.last_error)
-				return res
-			}
-			if !conn.send(head) {
-				res.failure = "send failed"
-				return res
-			}
-			if req.body.length > 0 {
-				if !conn.send(req.body) {
-					res.failure = "send failed"
-					return res
-				}
-			}
-			wire = conn.recv_all()
-			if conn.last_error == 8 {
-				res.failure = "timed out"
-				return res
-			}
-		} else {
-			var conn = Tcp.connect(parts.host, parts.port, req.timeout_ms)
-			if !conn.is_open() {
-				res.failure = http_connect_failure(conn.last_error)
-				return res
-			}
-			if !conn.send(head) {
-				res.failure = "send failed"
-				return res
-			}
-			if req.body.length > 0 {
-				if !conn.send(req.body) {
-					res.failure = "send failed"
-					return res
-				}
-			}
-			wire = conn.recv_all()
-			if conn.last_error == 8 {
-				res.failure = "timed out"
-				return res
+		var h = Http()
+		h.timeout_ms = req.timeout_ms
+		h.set_header("Accept-Encoding", "identity")
+		var i = 0
+		while i < req.headers.length(); i += 1 {
+			const name = req.headers.name_at(i)
+			const lower = name.to_lowercase()
+			if lower != "host" && lower != "connection" && lower != "content-length" {
+				h.set_header(name.to_string(), req.headers.value_at(i).to_string())
 			}
 		}
-		return parse_http_response(wire)
+		match h.send(req.method.to_string(), req.url.to_string(), req.body.to_string()) {
+			case .ok(body) {
+				res.ok = h.status > 0
+				res.status = h.status
+				res.body = body.copy()
+				if h.status == 0 {
+					res.failure = "no HTTP response".copy()
+				}
+			}
+			case .fail(e) {
+				res.failure = http_failure(e)
+			}
+		}
+		const list = h.response_header_list()
+		var j = 0
+		while j < list.length; j += 1 {
+			const header = list.at_or_panic(j)
+			res.headers.add(header.name, header.value)
+		}
+		return res
 	}
 }
 
-func http_connect_failure = (int code, out string) {
-	return match code {
-		case 1 -> "DNS lookup failed"
-		case 2 -> "socket creation failed"
-		case 3 -> "connect failed"
-		case 7 -> "TLS handshake or certificate failed"
-		case 8 -> "timed out"
-		case _ -> "connection failed"
+func http_failure = (HttpError e, out string) {
+	return match e {
+		case .dns -> "DNS lookup failed".copy()
+		case .socket -> "socket creation failed".copy()
+		case .connect -> "connect failed".copy()
+		case .tls -> "TLS handshake or certificate failed".copy()
+		case .timeout -> "timed out".copy()
+		case _ -> "send failed".copy()
 	}
-}
-
-// The request line and headers, ending with the blank line.
-func http_request_head = (ref HttpRequest req, UrlParts parts, out string) {
-	var sb = StringBuilder()
-	sb.append_string_view(req.method)
-	sb.append(' ')
-	sb.append_string_view(parts.target)
-	sb.append_string_view(" HTTP/1.1\r\nHost: ")
-	sb.append_string_view(parts.host)
-	if (parts.secure && parts.port != 443) || (!parts.secure && parts.port != 80) {
-		sb.append(':')
-		sb.append_string_view("\{parts.port}")
-	}
-	sb.append_string_view("\r\nConnection: close\r\nAccept-Encoding: identity\r\n")
-	var i = 0
-	while i < req.headers.length(); i += 1 {
-		const name = req.headers.name_at(i)
-		const lower = name.to_lowercase()
-		if lower == "host" || lower == "connection" || lower == "content-length" {
-			continue
-		}
-		sb.append_string_view(name)
-		sb.append_string_view(": ")
-		sb.append_string_view(req.headers.value_at(i))
-		sb.append_string_view("\r\n")
-	}
-	const m = req.method.copy()
-	if req.body.length > 0 || m == "POST" || m == "PUT" || m == "PATCH" {
-		sb.append_string_view("Content-Length: ")
-		sb.append_string_view("\{req.body.length}")
-		sb.append_string_view("\r\n")
-	}
-	sb.append_string_view("\r\n")
-	return sb.to_string()
 }
 
 /**
- * Parse a complete HTTP/1.x response (status line, headers, body). A chunked body is
- * decoded; otherwise `Content-Length` bounds the body when present.
- **/
-pub func parse_http_response = (view string wire, out HttpResponse) {
-	var res = HttpResponse()
-	const s = wire.to_string()
-	if !s.starts_with("HTTP/") {
-		res.failure = "no HTTP response"
-		return res
-	}
-	const head_end = s.index_of("\r\n\r\n")
-	if head_end < 0 {
-		res.failure = "truncated response headers"
-		return res
-	}
-	const line_end = s.index_of("\r\n")
-	const space = s.index_of(" ")
-	if space < 0 || space + 4 > line_end {
-		res.failure = "malformed status line"
-		return res
-	}
-	const code_text = s.substring(space + 1, space + 4)
-	res.status = int.parse(code_text)
-	var pos = line_end + 2
-	while pos < head_end {
-		var eol = s.index_of_from("\r\n", pos)
-		if eol < 0 || eol > head_end {
-			eol = head_end
-		}
-		const line = s.substring(pos, eol)
-		const colon = line.index_of(":")
-		if colon > 0 {
-			const name = line.substring(0, colon).trim()
-			const value = line.substring(colon + 1, line.length).trim()
-			res.headers.add(name, value)
-		}
-		pos = eol + 2
-	}
-	var body = s.substring(head_end + 4, s.length)
-	const te = res.headers.get("transfer-encoding") ?? "".copy()
-	if te.to_lowercase().contains("chunked") {
-		const decoded = decode_chunked(body)
-		if !decoded.ok {
-			res.failure = "malformed chunked body"
-			return res
-		}
-		body = decoded.text.copy()
-	} else {
-		const cl = res.headers.get("content-length")
-		if cl != null {
-			const n = int.parse(cl)
-			if n >= 0 && n < body.length {
-				body = body.substring(0, n)
-			}
-		}
-	}
-	res.body = mv body
-	res.ok = true
-	return res
-}
-
-/**
- * The result of `decode_chunked`.
+ * A base64 or chunked decoding's result.
  **/
 pub mv struct Decoded {
 	pub var ok = false
 	pub mv text = ""
-}
-
-/**
- * Decode an HTTP/1.1 chunked body (chunk extensions and trailers are skipped).
- **/
-pub func decode_chunked = (view string body, out Decoded) {
-	var res = Decoded()
-	var sb = StringBuilder()
-	const s = body.to_string()
-	var pos = 0
-	while true {
-		const eol = s.index_of_from("\r\n", pos)
-		if eol < 0 {
-			return res
-		}
-		var size = 0
-		var i = pos
-		var digits = 0
-		while i < eol; i += 1 {
-			const c = s.char_code_at_or(i, 0)
-			var d = -1
-			switch {
-				case c >= 48 && c <= 57 {
-					d = c - 48
-				}
-				case c >= 97 && c <= 102 {
-					d = c - 87
-				}
-				case c >= 65 && c <= 70 {
-					d = c - 55
-				}
-			}
-			if d < 0 {
-				break
-			}
-			size = size * 16 + d
-			digits += 1
-		}
-		if digits == 0 {
-			return res
-		}
-		if size == 0 {
-			res.ok = true
-			res.text = sb.to_string()
-			return res
-		}
-		const start = eol + 2
-		if start + size > s.length {
-			return res
-		}
-		sb.append_string_view(s.substring(start, start + size))
-		pos = start + size + 2
-	}
-	return res
 }
