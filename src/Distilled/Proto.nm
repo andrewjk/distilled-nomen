@@ -838,98 +838,6 @@ func proto_base64_decode = (view string text, out Decoded) {
 
 // -- floating point ---------------------------------------------------------------------
 
-/** 10 to the power `k` (exact for k <= 22). **/
-func proto_pow10 = (int k, out float) {
-	var f = 1.0
-	var i = 0
-	while i < k; i += 1 {
-		f = f * 10.0
-	}
-	return f
-}
-
-/**
- * The number in a JSON number's text. Up to 19 significant digits and a scale within
- * 10^22 round once (exactly, below 2^53); beyond that the scaling is repeated.
- **/
-func proto_parse_float = (view string text, out float) {
-	var mantissa = 0 as uint64
-	var digits = 0
-	var neg = false
-	var i = 0
-	var exp10 = 0
-	if text.length > 0 && text.char_code_at_or(0, 0) == 45 {
-		neg = true
-		i = 1
-	}
-	while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
-		const digit = (text.char_code_at_or(i, 0) - 48) as uint64
-		if digits < 19 {
-			mantissa = mantissa * 10 + digit
-			if mantissa > 0 {
-				digits += 1
-			}
-		} else {
-			exp10 += 1
-		}
-	}
-	if i < text.length && text.char_code_at_or(i, 0) == 46 {
-		i += 1
-		while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
-			const digit = (text.char_code_at_or(i, 0) - 48) as uint64
-			if digits < 19 {
-				mantissa = mantissa * 10 + digit
-				if mantissa > 0 {
-					digits += 1
-				}
-				exp10 -= 1
-			}
-		}
-	}
-	if i < text.length && (text.char_code_at_or(i, 0) == 101 || text.char_code_at_or(i, 0) == 69) {
-		i += 1
-		var eneg = false
-		if i < text.length && text.char_code_at_or(i, 0) == 45 {
-			eneg = true
-			i += 1
-		}
-		if i < text.length && text.char_code_at_or(i, 0) == 43 {
-			i += 1
-		}
-		var e = 0
-		while i < text.length && text.char_code_at_or(i, 0) >= 48 && text.char_code_at_or(i, 0) <= 57; i += 1 {
-			if e < 100000 {
-				e = e * 10 + (text.char_code_at_or(i, 0) - 48)
-			}
-		}
-		if eneg {
-			e = 0 - e
-		}
-		exp10 += e
-	}
-	var f = mantissa as float
-	while exp10 > 22 {
-		f = f * 1e22
-		exp10 -= 22
-	}
-	while exp10 < -22 {
-		f = f / 1e22
-		exp10 += 22
-	}
-	if exp10 > 0 {
-		const scale = proto_pow10(exp10)
-		f = f * scale
-	}
-	if exp10 < 0 {
-		const scale = proto_pow10(0 - exp10)
-		f = f / scale
-	}
-	if neg {
-		f = 0.0 - f
-	}
-	return f
-}
-
 /** The IEEE 754 binary64 bits of a proto3 JSON double: a number, "NaN" or "[-]Infinity". **/
 pub func proto_double_bits = (view string text, out uint64) {
 	if text == "NaN" {
@@ -941,8 +849,7 @@ pub func proto_double_bits = (view string text, out uint64) {
 	if text == "-Infinity" {
 		return (0xfff0 as uint64) << 48
 	}
-	const f = proto_parse_float(text)
-	return f.to_bits()
+	return float.parse(text.to_string()).to_bits()
 }
 
 /** The IEEE 754 binary32 bits of a proto3 JSON float. **/
@@ -956,7 +863,7 @@ pub func proto_float_bits = (view string text, out uint64) {
 	if text == "-Infinity" {
 		return 0xff800000 as uint64
 	}
-	const f = proto_parse_float(text) as float32
+	const f = float.parse(text.to_string()) as float32
 	return f.to_bits() as uint64
 }
 
@@ -979,15 +886,6 @@ pub func proto_double_value = (uint64 bits, out Value) {
 pub func proto_float32_value = (uint64 bits, out Value) {
 	const f = float32.from_bits(bits as uint32)
 	return proto_double_value((f as float).to_bits())
-}
-
-func proto_zeros = (int n, out string) {
-	var sb = StringBuilder()
-	var i = 0
-	while i < n; i += 1 {
-		sb.append(48 as char)
-	}
-	return sb.to_string()
 }
 
 /**
@@ -1020,8 +918,7 @@ pub func proto_format_float = (float value, out string) {
 			count += 1
 		}
 		if c == 101 {
-			const tail = text.substring(i + 1, text.length)
-			exp10 = int.parse(tail.replace_all("+", ""))
+			exp10 = int.parse(text.substring(i + 1, text.length).replace_all("+", ""))
 			i = text.length
 		}
 	}
@@ -1040,13 +937,13 @@ pub func proto_format_float = (float value, out string) {
 	}
 	const k = d.length
 	if k <= n && n <= 21 {
-		return sign + d + proto_zeros(n - k)
+		return sign + d + "0".repeat(n - k)
 	}
 	if 0 < n && n <= 21 {
 		return sign + d.substring(0, n) + "." + d.substring(n, k)
 	}
 	if -6 < n && n <= 0 {
-		return sign + "0." + proto_zeros(0 - n) + d
+		return sign + "0." + "0".repeat(0 - n) + d
 	}
 	var mantissa = d.substring(0, 1)
 	if k > 1 {
