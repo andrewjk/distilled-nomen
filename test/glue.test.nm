@@ -582,8 +582,7 @@ func ec_public_pem = (out string) {
 }
 
 func base64url_decode = (view string text, out string) {
-	const plus = text.replace_all("-", "+")
-	var t = plus.replace_all("_", "/")
+	var t = text.to_string().replace_all("-", "+").replace_all("_", "/")
 	while t.length % 4 != 0 {
 		t = t + "="
 	}
@@ -594,7 +593,7 @@ func base64url_decode = (view string text, out string) {
 }
 
 func header_of = (view string request, view string name, out string) {
-	const lines = request.split("\n")
+	const lines = request.to_string().split("\n")
 	var i = 0
 	while i < lines.length; i += 1 {
 		const line = lines.at_or_panic(i).copy()
@@ -617,8 +616,7 @@ pub func test_coinbase_jwt = (ref Tester t) {
 	t.expect(call_text(ref c, Operation("ListEvmAccounts", "GET", "/v2/evm/accounts"), ref input) == "{\"accounts\":[]}", "call")
 	const auth = header_of(last_request(), "authorization")
 	t.expect(auth.starts_with("Bearer "), auth)
-	const token = auth.substring(7, auth.length)
-	const parts = token.split(".")
+	const parts = auth.substring(7, auth.length).split(".")
 	t.expect(parts.length == 3, "three parts")
 	const header = base64url_decode(parts.at_or_panic(0))
 	t.expect(header.starts_with("{\"alg\":\"ES256\",\"kid\":\"key-1\",\"typ\":\"JWT\",\"nonce\":\""), header)
@@ -631,8 +629,17 @@ pub func test_coinbase_jwt = (ref Tester t) {
 	t.expect(signature.length == 64, "raw r || s")
 	t.expect(EcdsaP256.verify(ec_public_pem(), signed, signature), "verifies")
 
-	c.set("api_key_secret", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")
-	t.expect(call_text(ref c, Operation("ListEvmAccounts", "GET", "/v2/evm/accounts"), ref input).contains("Ed25519"), "Ed25519 secret")
+	// An Ed25519 secret: the base64 of a seed and its public key.
+	const seed = "0123456789abcdef0123456789abcdef"
+	const public_key = Ed25519.public_key(seed) !! ""
+	c.set("api_key_secret", Base64.encode(seed + public_key))
+	c.script.reply(200, "{}")
+	t.expect(call_text(ref c, Operation("ListEvmAccounts", "GET", "/v2/evm/accounts"), ref input) == "{}", "EdDSA call")
+	const ed_auth = header_of(last_request(), "authorization")
+	const ed_parts = ed_auth.substring(7, ed_auth.length).split(".")
+	t.expect(base64url_decode(ed_parts.at_or_panic(0)).starts_with("{\"alg\":\"EdDSA\","), "EdDSA header")
+	const ed_signature = base64url_decode(ed_parts.at_or_panic(2))
+	t.expect(Ed25519.verify(public_key, ed_parts.at_or_panic(0) + "." + ed_parts.at_or_panic(1), ed_signature), "EdDSA verifies")
 	c.set("api_key_secret", "not a key")
 	t.expect(call_text(ref c, Operation("ListEvmAccounts", "GET", "/v2/evm/accounts"), ref input).contains("Unsupported CDP API Key Secret format"), "bad secret")
 }

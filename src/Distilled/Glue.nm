@@ -1920,13 +1920,12 @@ func aws_xml_response = (ref Client c, ref Operation op, ref HttpResponse res) {
 // Coinbase CDP (packages/coinbase/src/protocol.ts, signing.ts, errors.ts)
 // ---------------------------------------------------------------------------------------
 
-// Every request carries `Authorization: Bearer <JWT>`, minted per request and signed
-// ES256 with the API key secret (an EC PEM private key):
-//   header  {"alg":"ES256","kid":<key id>,"typ":"JWT","nonce":<32 hex>}
+// Every request carries `Authorization: Bearer <JWT>`, minted per request:
+//   header  {"alg":"ES256"|"EdDSA","kid":<key id>,"typ":"JWT","nonce":<32 hex>}
 //   claims  {"sub":<key id>,"iss":"cdp","aud":["cdp_service"],"nbf":now,"exp":now+120,
 //            "uri":"<METHOD> <host><path>"}   (the filled-in path, no query string)
-// Distilled also takes a base64 Ed25519 secret (EdDSA); Nomen has no Ed25519, so such a
-// secret is a configuration error here.
+// The algorithm follows the secret: an EC PEM private key signs ES256; base64 text for
+// 64 bytes (an Ed25519 seed, then its public key) signs EdDSA.
 func coinbase_sign = (ref Client c, ref HttpRequest req, out ApiError) {
 	const secret = c.get("api_key_secret") ?? "".copy()
 	if secret.length == 0 {
@@ -1941,33 +1940,50 @@ func coinbase_sign = (ref Client c, ref HttpRequest req, out ApiError) {
 		const base = c.get("base_url") ?? req.url.copy()
 		return config_error("base_url", "Coinbase apiBaseUrl must be an absolute URL such as https://api.cdp.coinbase.com/platform; got " + json_quote(base))
 	}
-	if !secret.contains("-----BEGIN") {
-		if coinbase_is_ed25519(secret) {
-			return config_error("api_key_secret", "The CDP API Key Secret is an Ed25519 key (EdDSA), which distilled-nomen cannot sign with yet: use an EC (ES256) key")
+	const pem = secret.contains("-----BEGIN")
+	var ed_key = "".copy()
+	if !pem {
+		ed_key = coinbase_ed25519_key(secret)
+		if ed_key.length != 64 {
+			return config_error("api_key_secret", "Unsupported CDP API Key Secret format. Expected EC PEM or Ed25519 base64.")
 		}
-		return config_error("api_key_secret", "Unsupported CDP API Key Secret format. Expected EC PEM or Ed25519 base64.")
+	}
+	var alg = "ES256".copy()
+	if !pem {
+		alg = "EdDSA".copy()
 	}
 	var now = c.glue_state.get_int("clock_s") ?? 0
 	if now <= 0 {
 		now = Time.now_unix() as int
 	}
 	const nonce = coinbase_hex64(c.rng.next()) + coinbase_hex64(c.rng.next())
-	const header = "{\"alg\":\"ES256\",\"kid\":" + json_quote(id) + ",\"typ\":\"JWT\",\"nonce\":\"" + nonce + "\"}"
+	const header = "{\"alg\":\"" + alg + "\",\"kid\":" + json_quote(id) + ",\"typ\":\"JWT\",\"nonce\":\"" + nonce + "\"}"
 	const claims = "{\"sub\":" + json_quote(id) + ",\"iss\":\"cdp\",\"aud\":[\"cdp_service\"],\"nbf\":\{now},\"exp\":\{now + 120},\"uri\":"
 		+ json_quote(req.method + " " + uri) + "}"
 	const input = base64url(header) + "." + base64url(claims)
-	match EcdsaP256.sign(secret, input) {
+	match coinbase_signature(pem, secret, ed_key, input) {
 		case .ok(signature) {
 			req.headers.put("Authorization", "Bearer " + input + "." + base64url(signature))
 		}
 		case .fail(e) {
-			if e == CryptoError.invalid_key {
+			if e == CryptoError.invalid_key && pem {
 				return config_error("api_key_secret", "The CDP API Key Secret is not a valid EC PEM private key")
 			}
-			return config_error("api_key_secret", "The CDP API Key Secret cannot sign a ES256 JWT")
+			if e == CryptoError.invalid_key {
+				return config_error("api_key_secret", "The CDP API Key Secret is not a valid Ed25519 private key")
+			}
+			return config_error("api_key_secret", "The CDP API Key Secret cannot sign a " + alg + " JWT")
 		}
 	}
 	return ApiError()
+}
+
+// The JWS signature of `input`: ES256 with a PEM key, else EdDSA with the 64-byte key.
+func coinbase_signature = (bool pem, view string secret, view string ed_key, view string input, out string ! CryptoError) {
+	if pem {
+		return EcdsaP256.sign(secret, input)
+	}
+	return Ed25519.sign(ed_key, input)
 }
 
 // Base64url, unpadded.
@@ -2010,12 +2026,17 @@ pub func coinbase_uri = (view string url, out string) {
 	return host + path
 }
 
-// Whether `secret` is base64 for 64 bytes (an Ed25519 seed and public key).
-func coinbase_is_ed25519 = (view string secret, out bool) {
+// The bytes of base64 `secret` as Buffer.from(secret, "base64") reads it (both alphabets,
+// other characters skipped, stopping at "="); "" when it doesn't decode.
+func coinbase_ed25519_key = (view string secret, out string) {
 	var sb = StringBuilder()
 	var i = 0
-	while i < secret.length; i += 1 {
+	var done = false
+	while i < secret.length && !done; i += 1 {
 		const c = secret.char_code_at_or(i, 0)
+		if c == 61 {
+			done = true
+		}
 		if c == 45 {
 			sb.append('+')
 		}
@@ -2023,23 +2044,21 @@ func coinbase_is_ed25519 = (view string secret, out bool) {
 			sb.append('/')
 		}
 		const alnum = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-		if alnum || c == 43 || c == 47 {
+		if !done && (alnum || c == 43 || c == 47) {
 			sb.append(c as char)
 		}
 	}
-	while sb.length() % 4 != 0 {
-		sb.append('=')
+	var text = sb.to_string()
+	if text.length % 4 == 1 {
+		text = text.substring(0, text.length - 1)
 	}
-	var n = -1
-	match Base64.decode(sb.to_string()) {
-		case .ok(bytes) {
-			n = bytes.length
-		}
-		case .fail(err) {
-			n = -1
-		}
+	while text.length % 4 != 0 {
+		text = text + "="
 	}
-	return n == 64
+	return match Base64.decode(text) {
+		case .ok(bytes) -> bytes.copy()
+		case .fail(err) -> "".copy()
+	}
 }
 
 // matchError: by errorType (the Coinbase types, then the standard ones), then by status

@@ -163,9 +163,6 @@ pub func main = (Init init) {
 | Zendesk | [`Distilled::Zendesk`](src/Distilled/Zendesk/README.md) | 680 |
 | ZeroSsl | [`Distilled::ZeroSsl`](src/Distilled/ZeroSsl/README.md) | 11 |
 
-Coinbase signs its JWTs with EC (ES256) API keys only: Distilled also takes Ed25519
-(EdDSA) keys, which Nomen's `System::Crypto` does not have yet.
-
 ## Development
 
 ```sh
