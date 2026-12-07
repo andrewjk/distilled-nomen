@@ -181,15 +181,15 @@ pub func parse_url = (view string url, out UrlParts) {
 
 /**
  * HTTP/1.1 through System's `Http`: a fresh connection per request (Tls for `https://`),
- * `Connection: close`, the whole response read, a chunked body decoded. Http also sends
- * `Content-Type: application/x-www-form-urlencoded` on a POST, PUT or PATCH that has no
- * Content-Type of its own.
+ * `Connection: close`, the whole response read, a chunked body decoded. A request without
+ * a Content-Type header is sent without one.
  **/
 pub struct SocketTransport {
 	pub func send = (ref self, ref HttpRequest req, out HttpResponse) {
 		var res = HttpResponse()
 		var h = Http()
 		h.timeout_ms = req.timeout_ms
+		h.default_content_type = false
 		h.set_header("Accept-Encoding", "identity")
 		var i = 0
 		while i < req.headers.length(); i += 1 {
