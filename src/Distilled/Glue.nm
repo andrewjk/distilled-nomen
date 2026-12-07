@@ -1961,7 +1961,8 @@ func coinbase_sign = (ref Client c, ref HttpRequest req, out ApiError) {
 	const claims = "{\"sub\":" + json_quote(id) + ",\"iss\":\"cdp\",\"aud\":[\"cdp_service\"],\"nbf\":\{now},\"exp\":\{now + 120},\"uri\":"
 		+ json_quote(req.method + " " + uri) + "}"
 	const input = base64url(header) + "." + base64url(claims)
-	match coinbase_signature(pem, secret, ed_key, input) {
+	const signed = if pem -> EcdsaP256.sign(secret, input) else -> Ed25519.sign(ed_key, input)
+	match signed {
 		case .ok(signature) {
 			req.headers.put("Authorization", "Bearer " + input + "." + base64url(signature))
 		}
@@ -1976,14 +1977,6 @@ func coinbase_sign = (ref Client c, ref HttpRequest req, out ApiError) {
 		}
 	}
 	return ApiError()
-}
-
-// The JWS signature of `input`: ES256 with a PEM key, else EdDSA with the 64-byte key.
-func coinbase_signature = (bool pem, view string secret, view string ed_key, view string input, out string ! CryptoError) {
-	if pem {
-		return EcdsaP256.sign(secret, input)
-	}
-	return Ed25519.sign(ed_key, input)
 }
 
 // Base64url, unpadded.
